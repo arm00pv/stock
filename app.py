@@ -9,10 +9,26 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 load_dotenv()
 
+from alerts import (
+    VALID_CHANNEL_TYPES,
+    dispatch_alert,
+    get_all_configured_channels,
+    notify_daily_pick,
+    notify_trade,
+)
+from backtester import run_backtest
+from broker import (
+    cancel_order as alpaca_cancel_order,
+    close_position as alpaca_close_position,
+    get_account_overview as alpaca_get_overview,
+    submit_order as alpaca_submit_order,
+)
 from cache import get as get_from_cache, set as set_in_cache
 from database import (
     PORTFOLIOS,
     add_to_watchlist,
+    create_alert_channel,
+    delete_alert_channel,
     deposit_cash,
     execute_investment,
     execute_sell,
@@ -22,6 +38,7 @@ from database import (
     get_pick_history_with_performance,
     get_portfolio_holdings,
     get_portfolio_summary_detailed,
+    get_recent_alert_logs,
     get_recent_job_runs,
     get_recently_picked_tickers,
     get_stock_metadata_map,
@@ -34,6 +51,7 @@ from database import (
     remove_from_watchlist,
     save_daily_pick,
     seed_starter_data_if_empty,
+    toggle_alert_channel,
 )
 from enricher import run_enrichment
 from jobs import get_active_job_names, launch_background_job
@@ -220,6 +238,10 @@ def get_daily_pick_response(category_key, force_rescan=False):
                     rationale=rationale,
                     entry_price=best.get('price'),
                 )
+                try:
+                    notify_daily_pick(details['display_name'], best)
+                except Exception as alert_err:
+                    print(f"Daily pick alert dispatch warning: {alert_err}")
             pick_payload = get_todays_pick_for_category(db_category) or {
                 'ticker': stock_ticker,
                 'composite_score': best.get('composite_score') if best else None,
@@ -543,9 +565,14 @@ def api_portfolio_trade(portfolio_name):
                 take_profit=take_profit,
                 notes=notes,
             )
+            msg = f"Bought {shares_val:.4f} shares of {ticker} @ ${exec_price:.2f} (${amount_val:.2f})."
+            try:
+                notify_trade(portfolio_name, 'BUY', ticker, msg)
+            except Exception:
+                pass
             return jsonify({
                 'status': 'success',
-                'message': f"Bought {shares_val:.4f} shares of {ticker} @ ${exec_price:.2f} (${amount_val:.2f}).",
+                'message': msg,
             })
 
         if action == 'SELL':
@@ -561,9 +588,14 @@ def api_portfolio_trade(portfolio_name):
                 shares_val = float(shares or 0)
 
             res = execute_sell(portfolio_name, ticker, shares_val, exec_price, notes=notes)
+            msg = f"Sold {res['shares_sold']:.4f} shares of {ticker} @ ${exec_price:.2f} (Realized P&L: ${res['realized_pnl']:+.2f})."
+            try:
+                notify_trade(portfolio_name, 'SELL', ticker, msg)
+            except Exception:
+                pass
             return jsonify({
                 'status': 'success',
-                'message': f"Sold {res['shares_sold']:.4f} shares of {ticker} @ ${exec_price:.2f} (Realized P&L: ${res['realized_pnl']:+.2f}).",
+                'message': msg,
                 **res,
             })
 
@@ -607,6 +639,168 @@ def api_watchlist():
 def api_watchlist_delete(symbol):
     remove_from_watchlist(symbol)
     return jsonify({'status': 'success', 'ticker': symbol.upper()})
+
+
+# --- Strategy Backtester ---
+@app.route('/api/backtest', methods=['POST'])
+def api_run_backtest():
+    payload = request.get_json(silent=True) or {}
+    category = str(payload.get('category', 'hot_stock')).strip()
+    custom_tickers = str(payload.get('tickers', '')).strip()
+    mode = str(payload.get('mode', 'growth')).strip().lower()
+    if mode not in ('growth', 'dividend'):
+        mode = 'growth'
+
+    if custom_tickers:
+        tickers = [t.strip().upper() for t in custom_tickers.split(',') if t.strip()][:30]
+    elif category in CATEGORIES:
+        rows = query_stocks(categories=CATEGORIES[category]['db_categories'], limit=25)
+        tickers = [r['ticker'] for r in rows]
+        if 'mode' not in payload:
+            mode = CATEGORIES[category]['mode']
+    else:
+        rows = query_stocks(limit=25)
+        tickers = [r['ticker'] for r in rows]
+
+    try:
+        result = run_backtest(
+            tickers=tickers,
+            mode=mode,
+            lookback_days=int(payload.get('lookback_days', 252)),
+            rebalance_days=int(payload.get('rebalance_days', 10)),
+            top_k=int(payload.get('top_k', 3)),
+            initial_capital=float(payload.get('initial_capital', 10000.0)),
+            min_score=float(payload.get('min_score', 60.0)),
+            stop_loss_pct=payload.get('stop_loss_pct'),
+            take_profit_pct=payload.get('take_profit_pct'),
+            benchmark=str(payload.get('benchmark', 'SPY')).strip().upper() or 'SPY',
+        )
+        return jsonify(result)
+    except ValueError as ve:
+        return jsonify({'error': str(ve)}), 400
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({'error': f'Backtest failed: {e}'}), 500
+
+
+# --- Signal Alerts (Discord / Telegram / Webhook) ---
+@app.route('/api/alerts', methods=['GET'])
+def api_alerts_overview():
+    return jsonify({
+        'channels': get_all_configured_channels(masked=True),
+        'logs': get_recent_alert_logs(limit=40),
+    })
+
+
+@app.route('/api/alerts/channels', methods=['POST'])
+def api_alerts_create_channel():
+    payload = request.get_json(silent=True) or {}
+    name = str(payload.get('name', '')).strip()
+    channel_type = str(payload.get('channel_type', '')).strip().lower()
+    target_url = str(payload.get('target_url', '')).strip()
+    chat_id = str(payload.get('chat_id', '')).strip() or None
+    events = payload.get('events') or ['daily_pick', 'sell_flag', 'trade']
+    min_score = float(payload.get('min_score', 65))
+
+    if not name:
+        return jsonify({'error': 'Channel name is required.'}), 400
+    if channel_type not in VALID_CHANNEL_TYPES:
+        return jsonify({'error': f"Channel type must be one of: {', '.join(VALID_CHANNEL_TYPES)}."}), 400
+    if not target_url:
+        return jsonify({'error': 'Webhook URL or Telegram bot token is required.'}), 400
+    if channel_type == 'telegram' and not chat_id:
+        return jsonify({'error': 'Telegram chat_id is required.'}), 400
+
+    cid = create_alert_channel(
+        name=name,
+        channel_type=channel_type,
+        target_url=target_url,
+        chat_id=chat_id,
+        events=events,
+        min_score=min_score,
+        enabled=True,
+    )
+    return jsonify({'status': 'success', 'id': cid, 'message': f"Saved alert channel '{name}'."}), 201
+
+
+@app.route('/api/alerts/channels/<int:channel_id>', methods=['PATCH', 'DELETE'])
+def api_alerts_modify_channel(channel_id):
+    if request.method == 'DELETE':
+        delete_alert_channel(channel_id)
+        return jsonify({'status': 'success', 'message': 'Alert channel deleted.'})
+    payload = request.get_json(silent=True) or {}
+    toggle_alert_channel(channel_id, bool(payload.get('enabled', True)))
+    return jsonify({'status': 'success', 'message': 'Alert channel updated.'})
+
+
+@app.route('/api/alerts/test', methods=['POST'])
+def api_alerts_test():
+    payload = request.get_json(silent=True) or {}
+    channel_id = payload.get('channel_id')
+    results = dispatch_alert(
+        event_type='test',
+        title='Apex Desk Test Signal',
+        body='Signal routing is connected and ready for daily picks, sell flags, and trade executions.',
+        ticker='SPY',
+        severity='info',
+        fields=[('Status', 'Operational'), ('Environment', get_db_backend().upper())],
+        channel_id=channel_id,
+    )
+    return jsonify({'status': 'success', 'results': results})
+
+
+# --- Alpaca Paper / Live Broker Integration ---
+@app.route('/api/broker/alpaca', methods=['GET'])
+def api_alpaca_overview():
+    try:
+        return jsonify(alpaca_get_overview())
+    except Exception as e:
+        return jsonify({'configured': True, 'error': str(e), 'account': None, 'positions': [], 'orders': []}), 502
+
+
+@app.route('/api/broker/alpaca/order', methods=['POST'])
+def api_alpaca_order():
+    payload = request.get_json(silent=True) or {}
+    try:
+        order = alpaca_submit_order(
+            symbol=payload.get('symbol'),
+            side=payload.get('side', 'buy'),
+            notional=payload.get('notional'),
+            qty=payload.get('qty'),
+            order_type=payload.get('order_type', 'market'),
+            time_in_force=payload.get('time_in_force', 'day'),
+            limit_price=payload.get('limit_price'),
+            stop_loss=payload.get('stop_loss'),
+            take_profit=payload.get('take_profit'),
+        )
+        msg = f"Alpaca {order['side']} order submitted for {order['symbol']} ({order['status']})."
+        try:
+            notify_trade('alpaca_broker', order['side'], order['symbol'], msg)
+        except Exception:
+            pass
+        return jsonify({'status': 'success', 'message': msg, 'order': order}), 201
+    except ValueError as ve:
+        return jsonify({'status': 'error', 'message': str(ve)}), 400
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 502
+
+
+@app.route('/api/broker/alpaca/order/<order_id>', methods=['DELETE'])
+def api_alpaca_cancel_order(order_id):
+    try:
+        res = alpaca_cancel_order(order_id)
+        return jsonify({'status': 'success', 'message': 'Order cancelled.', **res})
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 502
+
+
+@app.route('/api/broker/alpaca/position/<symbol>', methods=['DELETE'])
+def api_alpaca_close_position(symbol):
+    try:
+        res = alpaca_close_position(symbol)
+        return jsonify({'status': 'success', 'message': f"Closing Alpaca position in {symbol.upper()}.", **res})
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 502
 
 
 # --- Analytics & Jobs ---

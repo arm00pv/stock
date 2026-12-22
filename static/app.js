@@ -986,6 +986,352 @@
         }
     }
 
+    // --- View 6: Historical Strategy Backtester ---
+    let btChartInstance = null;
+
+    function renderEquityCurve(container, curve) {
+        if (btChartInstance) {
+            btChartInstance.remove();
+            btChartInstance = null;
+        }
+        container.innerHTML = '';
+        if (!curve || !curve.length) {
+            container.innerHTML = `<div class="loading-state">No equity points returned.</div>`;
+            return;
+        }
+
+        if (!window.LightweightCharts) {
+            const w = container.clientWidth || 720;
+            const h = 310;
+            const pad = 28;
+            const allVals = curve.flatMap(p => [p.strategy, p.benchmark]);
+            const min = Math.min(...allVals);
+            const max = Math.max(...allVals);
+            const rng = max - min || 1;
+            const mapPts = key => curve.map((p, i) => {
+                const x = pad + (i / Math.max(1, curve.length - 1)) * (w - pad * 2);
+                const y = h - pad - ((p[key] - min) / rng) * (h - pad * 2);
+                return `${x.toFixed(1)},${y.toFixed(1)}`;
+            }).join(' ');
+            container.innerHTML = `
+                <svg width="100%" height="${h}" viewBox="0 0 ${w} ${h}">
+                    <polyline fill="none" stroke="#38bdf8" stroke-width="1.6" stroke-dasharray="4 3" points="${mapPts('benchmark')}" />
+                    <polyline fill="none" stroke="#10b981" stroke-width="2.2" points="${mapPts('strategy')}" />
+                </svg>
+            `;
+            return;
+        }
+
+        const chart = window.LightweightCharts.createChart(container, {
+            width: container.clientWidth || 720,
+            height: 310,
+            layout: {
+                background: { type: 'solid', color: '#0d131b' },
+                textColor: '#94a3b8',
+                fontFamily: 'JetBrains Mono, monospace',
+                fontSize: 11,
+            },
+            grid: {
+                vertLines: { color: 'rgba(226, 232, 240, 0.05)' },
+                horzLines: { color: 'rgba(226, 232, 240, 0.05)' },
+            },
+            rightPriceScale: { borderColor: 'rgba(226, 232, 240, 0.1)' },
+            timeScale: { borderColor: 'rgba(226, 232, 240, 0.1)' },
+        });
+        const benchLine = chart.addLineSeries({ color: '#38bdf8', lineWidth: 1.5, title: 'SPY' });
+        benchLine.setData(curve.map(p => ({ time: p.time, value: p.benchmark })));
+        const stratLine = chart.addLineSeries({ color: '#10b981', lineWidth: 2, title: 'Strategy' });
+        stratLine.setData(curve.map(p => ({ time: p.time, value: p.strategy })));
+        chart.timeScale().fitContent();
+        btChartInstance = chart;
+    }
+
+    async function runBacktestForm(evt) {
+        if (evt) evt.preventDefault();
+        const btn = document.getElementById('bt-run-btn');
+        const chartEl = document.getElementById('bt-equity-chart');
+        const tbody = document.getElementById('bt-trades-body');
+        btn.disabled = true;
+        chartEl.innerHTML = `<div class="loading-state"><span class="spinner-inline"></span> Running walk-forward simulation...</div>`;
+
+        const payload = {
+            category: document.getElementById('bt-category').value,
+            mode: document.getElementById('bt-mode').value,
+            lookback_days: parseInt(document.getElementById('bt-lookback').value, 10),
+            rebalance_days: parseInt(document.getElementById('bt-rebalance').value, 10),
+            top_k: parseInt(document.getElementById('bt-topk').value, 10) || 3,
+            min_score: parseFloat(document.getElementById('bt-min-score').value) || 60,
+            initial_capital: parseFloat(document.getElementById('bt-capital').value) || 10000,
+            stop_loss_pct: document.getElementById('bt-sl').value || null,
+            take_profit_pct: document.getElementById('bt-tp').value || null,
+            tickers: document.getElementById('bt-tickers').value.trim(),
+        };
+
+        try {
+            const data = await apiFetch('/api/backtest', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            const m = data.metrics;
+            const c = data.config;
+
+            document.getElementById('bt-kpi-strip').innerHTML = `
+                <div class="kpi-card">
+                    <div class="kpi-label">Strategy Return</div>
+                    <div class="kpi-value mono ${m.total_return_pct >= 0 ? 'bull' : 'bear'}">${fmtPct(m.total_return_pct)}</div>
+                    <div class="kpi-sub secondary mono">CAGR: ${fmtPct(m.cagr_pct)}</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">Alpha vs SPY</div>
+                    <div class="kpi-value mono ${m.alpha_pct >= 0 ? 'bull' : 'bear'}">${fmtPct(m.alpha_pct)}</div>
+                    <div class="kpi-sub secondary mono">SPY: ${fmtPct(m.benchmark_return_pct)}</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">Sharpe Ratio</div>
+                    <div class="kpi-value mono">${Number(m.sharpe_ratio).toFixed(2)}</div>
+                    <div class="kpi-sub secondary mono">PF: ${m.profit_factor}x</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">Max Drawdown</div>
+                    <div class="kpi-value mono bear">${fmtPct(m.max_drawdown_pct)}</div>
+                    <div class="kpi-sub secondary mono">${c.lookback_days} trading days</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">Win Rate</div>
+                    <div class="kpi-value mono">${m.win_rate_pct}%</div>
+                    <div class="kpi-sub secondary mono">${m.total_trades} trades</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">Final Equity</div>
+                    <div class="kpi-value mono">${fmtMoney(m.final_equity)}</div>
+                    <div class="kpi-sub secondary mono">${c.universe_size} tickers</div>
+                </div>
+            `;
+
+            renderEquityCurve(chartEl, data.equity_curve);
+            document.getElementById('bt-trade-count').textContent = `${m.total_trades} trades (${c.start_date} → ${c.end_date})`;
+
+            const trades = data.trades || [];
+            if (!trades.length) {
+                tbody.innerHTML = `<tr><td colspan="8" class="muted" style="text-align:center; padding:20px;">No trades triggered under these thresholds (try lowering Min Score).</td></tr>`;
+            } else {
+                tbody.innerHTML = trades.map(t => `
+                    <tr>
+                        <td class="mono secondary">${esc(t.entry_date)}</td>
+                        <td class="mono secondary">${esc(t.exit_date)}</td>
+                        <td><button class="ticker-link-btn" data-inspect="${esc(t.ticker)}">${esc(t.ticker)}</button></td>
+                        <td class="num mono">${Number(t.entry_score).toFixed(1)}</td>
+                        <td class="num mono">${fmtMoney(t.entry_price)}</td>
+                        <td class="num mono">${fmtMoney(t.exit_price)}</td>
+                        <td class="num mono ${t.return_pct >= 0 ? 'bull' : 'bear'}">${fmtPct(t.return_pct)}</td>
+                        <td><span class="signal-chip">${esc(t.exit_reason)}</span></td>
+                    </tr>
+                `).join('');
+            }
+            showToast(`Backtest complete: ${fmtPct(m.total_return_pct)} vs SPY ${fmtPct(m.benchmark_return_pct)}.`);
+        } catch (err) {
+            chartEl.innerHTML = `<div class="bear" style="padding:20px;">Backtest error: ${esc(err.message)}</div>`;
+            showToast(err.message, 'error');
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    // --- View 7: Signal Alerts ---
+    async function loadAlerts() {
+        const chBody = document.getElementById('alerts-channels-body');
+        const logBody = document.getElementById('alerts-logs-body');
+        try {
+            const data = await apiFetch('/api/alerts');
+            const channels = data.channels || [];
+            if (!channels.length) {
+                chBody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center; padding:20px;">No alert channels configured yet. Add Discord, Telegram, or a Webhook on the right.</td></tr>`;
+            } else {
+                chBody.innerHTML = channels.map(ch => {
+                    const isEnv = ch.source === 'env';
+                    return `
+                        <tr>
+                            <td><strong>${esc(ch.name)}</strong> ${isEnv ? '<span class="signal-chip" style="font-size:10px;">ENV</span>' : ''}</td>
+                            <td class="mono">${esc(ch.channel_type.toUpperCase())}</td>
+                            <td class="mono secondary" style="font-size:11.5px;">${esc(ch.target_preview || '—')}</td>
+                            <td class="secondary" style="font-size:11.5px;">${esc((ch.events || []).join(', '))}</td>
+                            <td class="num mono">${ch.min_score}</td>
+                            <td class="mono ${ch.enabled ? 'bull' : 'muted'}">${ch.enabled ? 'ACTIVE' : 'PAUSED'}</td>
+                            <td class="num" style="white-space:nowrap;">
+                                <button class="btn btn-sm" data-test-alert="${esc(ch.id)}">Test</button>
+                                ${!isEnv ? `
+                                    <button class="btn btn-sm" data-toggle-alert="${ch.id}" data-next-enabled="${ch.enabled ? 'false' : 'true'}">${ch.enabled ? 'Pause' : 'Enable'}</button>
+                                    <button class="btn btn-sm btn-bear" data-delete-alert="${ch.id}">Del</button>
+                                ` : ''}
+                            </td>
+                        </tr>
+                    `;
+                }).join('');
+            }
+
+            const logs = data.logs || [];
+            if (!logs.length) {
+                logBody.innerHTML = `<tr><td colspan="6" class="muted" style="text-align:center; padding:20px;">No alerts dispatched yet.</td></tr>`;
+            } else {
+                logBody.innerHTML = logs.map(l => {
+                    const stCls = l.status === 'sent' ? 'bull' : l.status === 'failed' ? 'bear' : 'amber';
+                    return `
+                        <tr>
+                            <td class="mono secondary" style="font-size:11.5px;">${esc(l.created_at)}</td>
+                            <td>${esc(l.channel_name)}</td>
+                            <td class="mono secondary">${esc(l.event_type)}</td>
+                            <td class="mono">${esc(l.ticker || '—')}</td>
+                            <td class="mono ${stCls}" style="font-weight:600;">${esc(l.status.toUpperCase())}</td>
+                            <td class="secondary" style="font-size:12px;">${esc(l.message || '')}</td>
+                        </tr>
+                    `;
+                }).join('');
+            }
+        } catch (err) {
+            chBody.innerHTML = `<tr><td colspan="7" class="bear">Failed to load alerts: ${esc(err.message)}</td></tr>`;
+        }
+    }
+
+    async function submitAlertChannel(evt) {
+        evt.preventDefault();
+        const events = Array.from(document.querySelectorAll('input[name="al-event"]:checked')).map(cb => cb.value);
+        const payload = {
+            name: document.getElementById('al-name').value.trim(),
+            channel_type: document.getElementById('al-type').value,
+            target_url: document.getElementById('al-target').value.trim(),
+            chat_id: document.getElementById('al-chat-id').value.trim(),
+            min_score: parseFloat(document.getElementById('al-min-score').value) || 65,
+            events,
+        };
+        try {
+            const res = await apiFetch('/api/alerts/channels', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            showToast(res.message || 'Alert channel saved.');
+            document.getElementById('alert-channel-form').reset();
+            loadAlerts();
+        } catch (err) {
+            showToast(err.message, 'error');
+        }
+    }
+
+    async function triggerTestAlert(channelId = null) {
+        try {
+            const res = await apiFetch('/api/alerts/test', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(channelId ? { channel_id: channelId } : {}),
+            });
+            const count = (res.results || []).length;
+            showToast(count ? `Dispatched test signal to ${count} channel(s).` : 'No active channels configured — logged in audit table.');
+            loadAlerts();
+        } catch (err) {
+            showToast(err.message, 'error');
+        }
+    }
+
+    // --- View 8: Alpaca Paper Broker ---
+    async function loadBroker() {
+        const unconf = document.getElementById('broker-unconfigured-panel');
+        const connWrap = document.getElementById('broker-connected-wrap');
+        const modeBadge = document.getElementById('broker-mode-badge');
+        const posBody = document.getElementById('broker-positions-body');
+        const ordBody = document.getElementById('broker-orders-body');
+
+        try {
+            const data = await apiFetch('/api/broker/alpaca');
+            modeBadge.textContent = (data.mode || 'paper').toUpperCase();
+
+            if (!data.configured) {
+                unconf.style.display = 'block';
+                connWrap.style.opacity = '0.55';
+                posBody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center; padding:20px;">Configure ALPACA_API_KEY &amp; ALPACA_SECRET_KEY in .env to sync live Alpaca positions.</td></tr>`;
+                ordBody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center; padding:20px;">No Alpaca orders yet.</td></tr>`;
+                return;
+            }
+
+            unconf.style.display = 'none';
+            connWrap.style.opacity = '1';
+            const a = data.account || {};
+            const dayCls = (a.day_pnl || 0) >= 0 ? 'bull' : 'bear';
+
+            document.getElementById('broker-kpi-strip').innerHTML = `
+                <div class="kpi-card"><div class="kpi-label">Equity</div><div class="kpi-value mono">${fmtMoney(a.equity)}</div><div class="kpi-sub secondary mono">${esc(a.account_number || '')}</div></div>
+                <div class="kpi-card"><div class="kpi-label">Buying Power</div><div class="kpi-value mono">${fmtMoney(a.buying_power)}</div><div class="kpi-sub secondary mono">${esc(a.currency || 'USD')}</div></div>
+                <div class="kpi-card"><div class="kpi-label">Cash</div><div class="kpi-value mono">${fmtMoney(a.cash)}</div><div class="kpi-sub secondary mono">Available</div></div>
+                <div class="kpi-card"><div class="kpi-label">Day P&amp;L</div><div class="kpi-value mono ${dayCls}">${fmtSignedMoney(a.day_pnl)}</div><div class="kpi-sub mono ${dayCls}">${fmtPct(a.day_pnl_pct)}</div></div>
+                <div class="kpi-card"><div class="kpi-label">Status</div><div class="kpi-value mono bull">${esc(a.status || 'ACTIVE')}</div><div class="kpi-sub secondary mono">${esc((data.mode || 'paper').toUpperCase())}</div></div>
+            `;
+
+            const positions = data.positions || [];
+            posBody.innerHTML = positions.length ? positions.map(p => `
+                <tr>
+                    <td><button class="ticker-link-btn" data-inspect="${esc(p.symbol)}">${esc(p.symbol)}</button></td>
+                    <td class="num mono">${Number(p.qty).toFixed(4)}</td>
+                    <td class="num mono">${fmtMoney(p.avg_entry_price)}</td>
+                    <td class="num mono">${fmtMoney(p.current_price)}</td>
+                    <td class="num mono">${fmtMoney(p.market_value)}</td>
+                    <td class="num mono ${p.unrealized_pl >= 0 ? 'bull' : 'bear'}">${fmtSignedMoney(p.unrealized_pl)} (${fmtPct(p.unrealized_plpc)})</td>
+                    <td class="num"><button class="btn btn-sm btn-bear" data-alpaca-close="${esc(p.symbol)}">Close</button></td>
+                </tr>
+            `).join('') : `<tr><td colspan="7" class="muted" style="text-align:center; padding:20px;">No open Alpaca positions.</td></tr>`;
+
+            const orders = data.orders || [];
+            ordBody.innerHTML = orders.length ? orders.map(o => {
+                const openStatuses = ['NEW', 'ACCEPTED', 'PENDING_NEW', 'PARTIALLY_FILLED'];
+                const canCancel = openStatuses.includes(o.status);
+                const sizeTxt = o.qty ? `${o.qty} sh` : (o.notional ? fmtMoney(o.notional) : '—');
+                return `
+                    <tr>
+                        <td class="mono secondary" style="font-size:11.5px;">${esc(o.submitted_at)}</td>
+                        <td class="mono ${o.side === 'BUY' ? 'bull' : 'bear'}" style="font-weight:700;">${esc(o.side)}</td>
+                        <td><button class="ticker-link-btn" data-inspect="${esc(o.symbol)}">${esc(o.symbol)}</button></td>
+                        <td class="mono secondary">${esc(o.type)}</td>
+                        <td class="num mono">${esc(sizeTxt)}</td>
+                        <td class="mono secondary">${esc(o.status)}</td>
+                        <td class="num">${canCancel ? `<button class="btn btn-sm btn-bear" data-alpaca-cancel="${esc(o.id)}">Cancel</button>` : '<span class="muted">—</span>'}</td>
+                    </tr>
+                `;
+            }).join('') : `<tr><td colspan="7" class="muted" style="text-align:center; padding:20px;">No recent Alpaca orders.</td></tr>`;
+        } catch (err) {
+            unconf.style.display = 'none';
+            posBody.innerHTML = `<tr><td colspan="7" class="bear" style="text-align:center; padding:20px;">Alpaca sync error: ${esc(err.message)}</td></tr>`;
+        }
+    }
+
+    async function submitAlpacaOrder(evt) {
+        evt.preventDefault();
+        const btn = document.getElementById('alp-submit-btn');
+        btn.disabled = true;
+        const payload = {
+            symbol: document.getElementById('alp-symbol').value.trim().toUpperCase(),
+            side: document.getElementById('alp-side').value,
+            order_type: document.getElementById('alp-type').value,
+            notional: document.getElementById('alp-notional').value || null,
+            qty: document.getElementById('alp-qty').value || null,
+            limit_price: document.getElementById('alp-limit').value || null,
+            stop_loss: document.getElementById('alp-sl').value || null,
+            take_profit: document.getElementById('alp-tp').value || null,
+        };
+        try {
+            const res = await apiFetch('/api/broker/alpaca/order', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            showToast(res.message || 'Alpaca order submitted.');
+            document.getElementById('alpaca-order-form').reset();
+            loadBroker();
+        } catch (err) {
+            showToast(err.message, 'error');
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
     // --- Navigation & Lazy Loading ---
     function switchView(viewName) {
         state.activeView = viewName;
@@ -1003,6 +1349,8 @@
             if (viewName === 'portfolios') loadPortfolio(state.activePortfolio);
             if (viewName === 'analytics') loadAnalytics();
             if (viewName === 'pipelines') loadJobs();
+            if (viewName === 'alerts') loadAlerts();
+            if (viewName === 'broker') loadBroker();
         }
     }
 
@@ -1058,6 +1406,39 @@
             runScreener();
         });
 
+        // Backtester form
+        document.getElementById('backtest-form').addEventListener('submit', runBacktestForm);
+
+        // Alerts form & provider toggle
+        document.getElementById('alert-channel-form').addEventListener('submit', submitAlertChannel);
+        document.getElementById('alerts-test-all-btn').addEventListener('click', () => triggerTestAlert());
+        document.getElementById('al-type').addEventListener('change', e => {
+            const t = e.target.value;
+            const chatGroup = document.getElementById('al-chat-group');
+            const label = document.getElementById('al-target-label');
+            const input = document.getElementById('al-target');
+            if (t === 'telegram') {
+                chatGroup.style.display = 'flex';
+                label.textContent = 'Telegram Bot Token';
+                input.placeholder = '123456:ABC-DEF...';
+            } else if (t === 'discord') {
+                chatGroup.style.display = 'none';
+                label.textContent = 'Discord Webhook URL';
+                input.placeholder = 'https://discord.com/api/webhooks/...';
+            } else {
+                chatGroup.style.display = 'none';
+                label.textContent = 'Webhook Endpoint URL';
+                input.placeholder = 'https://hooks.slack.com/...';
+            }
+        });
+
+        // Alpaca Broker controls
+        document.getElementById('refresh-broker-btn').addEventListener('click', loadBroker);
+        document.getElementById('alpaca-order-form').addEventListener('submit', submitAlpacaOrder);
+        document.getElementById('alp-type').addEventListener('change', e => {
+            document.getElementById('alp-limit-group').style.display = e.target.value === 'limit' ? 'flex' : 'none';
+        });
+
         // Portfolio selector tabs
         document.querySelectorAll('#portfolio-tabs .seg-tab').forEach(btn => {
             btn.addEventListener('click', () => {
@@ -1102,7 +1483,7 @@
         });
 
         // Delegated clicks across dynamic tables/cards/watchlist
-        document.addEventListener('click', evt => {
+        document.addEventListener('click', async evt => {
             const removeBtn = evt.target.closest('[data-remove-watch]');
             if (removeBtn) {
                 evt.stopPropagation();
@@ -1128,6 +1509,55 @@
                 document.getElementById('order-ticker').value = prefillSell.dataset.prefillSell;
                 document.getElementById('order-shares').value = Number(prefillSell.dataset.sellShares).toFixed(4);
                 document.getElementById('order-shares').focus();
+                return;
+            }
+            const testAlertBtn = evt.target.closest('[data-test-alert]');
+            if (testAlertBtn) {
+                evt.stopPropagation();
+                triggerTestAlert(testAlertBtn.dataset.testAlert);
+                return;
+            }
+            const toggleAlertBtn = evt.target.closest('[data-toggle-alert]');
+            if (toggleAlertBtn) {
+                evt.stopPropagation();
+                try {
+                    await apiFetch(`/api/alerts/channels/${toggleAlertBtn.dataset.toggleAlert}`, {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ enabled: toggleAlertBtn.dataset.nextEnabled === 'true' }),
+                    });
+                    loadAlerts();
+                } catch (err) { showToast(err.message, 'error'); }
+                return;
+            }
+            const delAlertBtn = evt.target.closest('[data-delete-alert]');
+            if (delAlertBtn) {
+                evt.stopPropagation();
+                try {
+                    await apiFetch(`/api/alerts/channels/${delAlertBtn.dataset.deleteAlert}`, { method: 'DELETE' });
+                    showToast('Deleted alert channel.');
+                    loadAlerts();
+                } catch (err) { showToast(err.message, 'error'); }
+                return;
+            }
+            const alpClose = evt.target.closest('[data-alpaca-close]');
+            if (alpClose) {
+                evt.stopPropagation();
+                try {
+                    const res = await apiFetch(`/api/broker/alpaca/position/${encodeURIComponent(alpClose.dataset.alpacaClose)}`, { method: 'DELETE' });
+                    showToast(res.message || 'Closing Alpaca position.');
+                    loadBroker();
+                } catch (err) { showToast(err.message, 'error'); }
+                return;
+            }
+            const alpCancel = evt.target.closest('[data-alpaca-cancel]');
+            if (alpCancel) {
+                evt.stopPropagation();
+                try {
+                    await apiFetch(`/api/broker/alpaca/order/${encodeURIComponent(alpCancel.dataset.alpacaCancel)}`, { method: 'DELETE' });
+                    showToast('Order cancelled.');
+                    loadBroker();
+                } catch (err) { showToast(err.message, 'error'); }
                 return;
             }
             const inspectEl = evt.target.closest('[data-inspect]');

@@ -163,6 +163,11 @@ def run_sentiment_analysis():
         if average_sentiment < SENTIMENT_THRESHOLD:
             print(f"  -> FLAG SET: {ticker} sentiment ({average_sentiment:.4f}) < {SENTIMENT_THRESHOLD}")
             set_sell_flag(ticker, True)
+            try:
+                from alerts import notify_sell_flag
+                notify_sell_flag(ticker, average_sentiment)
+            except Exception as alert_err:
+                print(f"  -> Alert dispatch error for {ticker}: {alert_err}")
             flagged += 1
         else:
             set_sell_flag(ticker, False)

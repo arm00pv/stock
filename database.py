@@ -295,6 +295,33 @@ def init_db():
 
     _ensure_column(cursor, backend, 'pick_performance', 'benchmark_percent', 'FLOAT NULL')
 
+    cursor.execute(f"""
+        CREATE TABLE IF NOT EXISTS alert_channels (
+            id {auto_pk},
+            name VARCHAR(80) NOT NULL,
+            channel_type VARCHAR(24) NOT NULL,
+            target_url VARCHAR(512) NULL,
+            chat_id VARCHAR(120) NULL,
+            events VARCHAR(255) NOT NULL DEFAULT 'daily_pick,sell_flag,trade',
+            min_score FLOAT NOT NULL DEFAULT 65,
+            enabled TINYINT(1) NOT NULL DEFAULT 1,
+            created_at DATETIME NOT NULL
+        )
+    """)
+
+    cursor.execute(f"""
+        CREATE TABLE IF NOT EXISTS alert_logs (
+            id {auto_pk},
+            channel_name VARCHAR(80) NOT NULL,
+            channel_type VARCHAR(24) NOT NULL,
+            event_type VARCHAR(32) NOT NULL,
+            ticker VARCHAR(20) NULL,
+            status VARCHAR(24) NOT NULL,
+            message VARCHAR(512) NULL,
+            created_at DATETIME NOT NULL
+        )
+    """)
+
     for p_name in PORTFOLIOS:
         cursor.execute(
             _adapt_sql('SELECT COUNT(*) FROM portfolio_summary WHERE portfolio_name = %s', backend),
@@ -1524,6 +1551,168 @@ def get_recent_job_runs(limit=25):
         ]
     except Exception as err:
         print(f"Error getting job runs: {err}")
+        return []
+    finally:
+        cursor.close()
+        conn.close()
+
+
+def get_alert_channels():
+    conn = get_db_connection()
+    if not conn:
+        return []
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            """
+            SELECT id, name, channel_type, target_url, chat_id, events, min_score, enabled, created_at
+            FROM alert_channels
+            ORDER BY id DESC
+            """
+        )
+        return [
+            {
+                'id': r[0],
+                'name': r[1],
+                'channel_type': r[2],
+                'target_url': r[3] or '',
+                'chat_id': r[4] or '',
+                'events': [e.strip() for e in (r[5] or '').split(',') if e.strip()],
+                'min_score': float(r[6]) if r[6] is not None else 65.0,
+                'enabled': bool(r[7]),
+                'created_at': _format_datetime(r[8]),
+            }
+            for r in cursor.fetchall()
+        ]
+    except Exception as err:
+        print(f"Error fetching alert channels: {err}")
+        return []
+    finally:
+        cursor.close()
+        conn.close()
+
+
+def create_alert_channel(name, channel_type, target_url=None, chat_id=None, events=None, min_score=65.0, enabled=True):
+    backend = get_db_backend()
+    conn = get_db_connection()
+    if not conn:
+        raise ValueError("Database unavailable")
+    cursor = conn.cursor()
+    now_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    events_str = ",".join(events) if isinstance(events, list) else (events or 'daily_pick,sell_flag,trade')
+    try:
+        cursor.execute(
+            _adapt_sql(
+                """
+                INSERT INTO alert_channels (name, channel_type, target_url, chat_id, events, min_score, enabled, created_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                backend,
+            ),
+            (name.strip(), channel_type.strip().lower(), target_url, chat_id, events_str, float(min_score), 1 if enabled else 0, now_str),
+        )
+        conn.commit()
+        return cursor.lastrowid
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
+
+def toggle_alert_channel(channel_id, enabled):
+    backend = get_db_backend()
+    conn = get_db_connection()
+    if not conn:
+        return
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            _adapt_sql("UPDATE alert_channels SET enabled = %s WHERE id = %s", backend),
+            (1 if enabled else 0, int(channel_id)),
+        )
+        conn.commit()
+    except Exception as err:
+        conn.rollback()
+        print(f"Error toggling alert channel {channel_id}: {err}")
+    finally:
+        cursor.close()
+        conn.close()
+
+
+def delete_alert_channel(channel_id):
+    backend = get_db_backend()
+    conn = get_db_connection()
+    if not conn:
+        return
+    cursor = conn.cursor()
+    try:
+        cursor.execute(_adapt_sql("DELETE FROM alert_channels WHERE id = %s", backend), (int(channel_id),))
+        conn.commit()
+    except Exception as err:
+        conn.rollback()
+        print(f"Error deleting alert channel {channel_id}: {err}")
+    finally:
+        cursor.close()
+        conn.close()
+
+
+def log_alert_delivery(channel_name, channel_type, event_type, ticker, status, message):
+    backend = get_db_backend()
+    conn = get_db_connection()
+    if not conn:
+        return
+    cursor = conn.cursor()
+    now_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    try:
+        cursor.execute(
+            _adapt_sql(
+                """
+                INSERT INTO alert_logs (channel_name, channel_type, event_type, ticker, status, message, created_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                backend,
+            ),
+            (channel_name[:80], channel_type[:24], event_type[:32], (ticker or '')[:20] or None, status[:24], (message or '')[:500], now_str),
+        )
+        conn.commit()
+    except Exception as err:
+        print(f"Error logging alert delivery: {err}")
+    finally:
+        cursor.close()
+        conn.close()
+
+
+def get_recent_alert_logs(limit=40):
+    backend = get_db_backend()
+    conn = get_db_connection()
+    if not conn:
+        return []
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            _adapt_sql(
+                "SELECT id, channel_name, channel_type, event_type, ticker, status, message, created_at FROM alert_logs ORDER BY id DESC LIMIT %s",
+                backend,
+            ),
+            (limit,),
+        )
+        return [
+            {
+                'id': r[0],
+                'channel_name': r[1],
+                'channel_type': r[2],
+                'event_type': r[3],
+                'ticker': r[4],
+                'status': r[5],
+                'message': r[6],
+                'created_at': _format_datetime(r[7]),
+            }
+            for r in cursor.fetchall()
+        ]
+    except Exception as err:
+        print(f"Error getting alert logs: {err}")
         return []
     finally:
         cursor.close()

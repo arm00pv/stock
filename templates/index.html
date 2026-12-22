@@ -59,6 +59,18 @@
                         <span>Paper Portfolios</span>
                         <span class="nav-badge">4</span>
                     </button>
+                    <button class="nav-btn" data-view="backtester" id="nav-backtester">
+                        <span>Backtester</span>
+                        <span class="nav-badge">SIM</span>
+                    </button>
+                    <button class="nav-btn" data-view="alerts" id="nav-alerts">
+                        <span>Signal Alerts</span>
+                        <span class="nav-badge">HOOK</span>
+                    </button>
+                    <button class="nav-btn" data-view="broker" id="nav-broker">
+                        <span>Alpaca Broker</span>
+                        <span class="nav-badge">API</span>
+                    </button>
                     <button class="nav-btn" data-view="analytics" id="nav-analytics">
                         <span>Performance</span>
                         <span class="nav-badge">ALPHA</span>
@@ -469,6 +481,333 @@
                                 <tr><td colspan="6" class="muted" style="text-align:center; padding:24px;">No job runs logged yet.</td></tr>
                             </tbody>
                         </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- VIEW 6: HISTORICAL STRATEGY BACKTESTER -->
+            <section id="view-backtester" class="view-section">
+                <div class="view-header">
+                    <div>
+                        <h1>Historical Strategy Backtester</h1>
+                        <p class="view-subtitle">Walk-forward, look-ahead-free simulation of multi-factor scoring vs. SPY with risk controls.</p>
+                    </div>
+                </div>
+
+                <form id="backtest-form" class="filter-bar">
+                    <select id="bt-category" class="select" aria-label="Universe Category">
+                        <option value="hot_stock">Hot Momentum Universe</option>
+                        <option value="monthly_dividend">Monthly Dividend Universe</option>
+                        <option value="high_yield_dividend">High-Yield Universe</option>
+                        <option value="penny_stock">$5 or Less Universe</option>
+                    </select>
+                    <select id="bt-mode" class="select" aria-label="Scoring Strategy">
+                        <option value="growth">Growth / Momentum</option>
+                        <option value="dividend">Dividend Quality</option>
+                    </select>
+                    <select id="bt-lookback" class="select" aria-label="Lookback Window">
+                        <option value="126">6 Months (126d)</option>
+                        <option value="252" selected>1 Year (252d)</option>
+                        <option value="380">18 Months (380d)</option>
+                    </select>
+                    <select id="bt-rebalance" class="select" aria-label="Rebalance Frequency">
+                        <option value="5">Rebalance: Weekly (5d)</option>
+                        <option value="10" selected>Rebalance: Bi-weekly (10d)</option>
+                        <option value="21">Rebalance: Monthly (21d)</option>
+                    </select>
+                    <input id="bt-topk" class="input mono" type="number" min="1" max="10" value="3" title="Top K holdings" style="width:74px;">
+                    <input id="bt-min-score" class="input mono" type="number" min="0" max="95" value="60" title="Min entry score" style="width:88px;" placeholder="Min Score">
+                    <input id="bt-capital" class="input mono" type="number" min="100" step="500" value="10000" title="Starting capital ($)" style="width:108px;">
+                    <input id="bt-sl" class="input mono" type="number" min="1" max="50" step="1" placeholder="SL %" title="Optional Stop Loss %" style="width:76px;">
+                    <input id="bt-tp" class="input mono" type="number" min="1" max="200" step="1" placeholder="TP %" title="Optional Take Profit %" style="width:76px;">
+                    <input id="bt-tickers" class="input mono" type="text" placeholder="Custom tickers (opt: NVDA,AAPL,MSFT)" style="width:220px;">
+                    <button type="submit" id="bt-run-btn" class="btn btn-primary">Run Backtest</button>
+                </form>
+
+                <div id="bt-kpi-strip" class="kpi-strip kpi-strip-6">
+                    <div class="kpi-card"><div class="kpi-label">Strategy Return</div><div class="kpi-value mono">—</div></div>
+                    <div class="kpi-card"><div class="kpi-label">Alpha vs SPY</div><div class="kpi-value mono">—</div></div>
+                    <div class="kpi-card"><div class="kpi-label">Sharpe Ratio</div><div class="kpi-value mono">—</div></div>
+                    <div class="kpi-card"><div class="kpi-label">Max Drawdown</div><div class="kpi-value mono">—</div></div>
+                    <div class="kpi-card"><div class="kpi-label">Win Rate</div><div class="kpi-value mono">—</div></div>
+                    <div class="kpi-card"><div class="kpi-label">Final Equity</div><div class="kpi-value mono">—</div></div>
+                </div>
+
+                <div class="panel" style="margin-bottom:16px;">
+                    <div class="panel-header">
+                        <h2 class="panel-title">Equity Curve vs. SPY Benchmark</h2>
+                        <div style="display:flex; gap:14px; font-size:12px;">
+                            <span class="mono bull">● Strategy</span>
+                            <span class="mono" style="color:#38bdf8;">● SPY Benchmark</span>
+                        </div>
+                    </div>
+                    <div id="bt-equity-chart" class="chart-stage" style="height:310px;">
+                        <div class="loading-state">Configure parameters above and click "Run Backtest" to simulate.</div>
+                    </div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2 class="panel-title">Simulated Trade Log</h2>
+                        <span id="bt-trade-count" class="muted mono" style="font-size:12px;">—</span>
+                    </div>
+                    <div class="table-wrap">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Entry</th>
+                                    <th>Exit</th>
+                                    <th>Ticker</th>
+                                    <th class="num">Score</th>
+                                    <th class="num">Entry $</th>
+                                    <th class="num">Exit $</th>
+                                    <th class="num">Return</th>
+                                    <th>Exit Reason</th>
+                                </tr>
+                            </thead>
+                            <tbody id="bt-trades-body">
+                                <tr><td colspan="8" class="muted" style="text-align:center; padding:24px;">No backtest run yet.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- VIEW 7: SIGNAL ALERTS -->
+            <section id="view-alerts" class="view-section">
+                <div class="view-header">
+                    <div>
+                        <h1>Signal Alerts &amp; Webhooks</h1>
+                        <p class="view-subtitle">Dispatch high-conviction daily picks, negative sentiment sell flags, and trade executions to Discord, Telegram, or custom webhooks.</p>
+                    </div>
+                    <button id="alerts-test-all-btn" class="btn btn-primary">Send Test Signal</button>
+                </div>
+
+                <div class="portfolio-layout">
+                    <div style="display:flex; flex-direction:column; gap:16px;">
+                        <div class="panel">
+                            <div class="panel-header">
+                                <h2 class="panel-title">Configured Channels</h2>
+                                <span class="muted" style="font-size:12px;">Env vars + saved channels</span>
+                            </div>
+                            <div class="table-wrap">
+                                <table class="data-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Name</th>
+                                            <th>Type</th>
+                                            <th>Target</th>
+                                            <th>Events</th>
+                                            <th class="num">Min Score</th>
+                                            <th>Status</th>
+                                            <th class="num">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="alerts-channels-body">
+                                        <tr><td colspan="7"><div class="loading-state"><span class="spinner-inline"></span></div></td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <div class="panel">
+                            <div class="panel-header">
+                                <h2 class="panel-title">Delivery Audit Log</h2>
+                            </div>
+                            <div class="table-wrap">
+                                <table class="data-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Timestamp</th>
+                                            <th>Channel</th>
+                                            <th>Event</th>
+                                            <th>Ticker</th>
+                                            <th>Status</th>
+                                            <th>Details</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="alerts-logs-body">
+                                        <tr><td colspan="6" class="muted" style="text-align:center; padding:20px;">No alerts dispatched yet.</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="panel order-ticket">
+                        <div class="panel-header" style="margin-bottom:12px;">
+                            <h2 class="panel-title">Add Alert Channel</h2>
+                        </div>
+                        <form id="alert-channel-form" autocomplete="off">
+                            <div class="form-group">
+                                <label for="al-name">Channel Name</label>
+                                <input id="al-name" class="input" type="text" placeholder="e.g. Trading Discord" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="al-type">Provider</label>
+                                <select id="al-type" class="select">
+                                    <option value="discord">Discord Webhook</option>
+                                    <option value="telegram">Telegram Bot</option>
+                                    <option value="webhook">Generic JSON Webhook (Slack/n8n)</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="al-target" id="al-target-label">Discord Webhook URL</label>
+                                <input id="al-target" class="input mono" type="password" placeholder="https://discord.com/api/webhooks/..." required>
+                            </div>
+                            <div id="al-chat-group" class="form-group" style="display:none;">
+                                <label for="al-chat-id">Telegram Chat ID</label>
+                                <input id="al-chat-id" class="input mono" type="text" placeholder="-1001234567890">
+                            </div>
+                            <div class="form-group">
+                                <label for="al-min-score">Min Daily Pick Score (0–100)</label>
+                                <input id="al-min-score" class="input mono" type="number" min="0" max="100" value="65">
+                            </div>
+                            <div class="form-group">
+                                <label>Trigger Events</label>
+                                <label class="checkbox-row" style="margin-bottom:6px;"><input type="checkbox" name="al-event" value="daily_pick" checked> Daily Picks</label>
+                                <label class="checkbox-row" style="margin-bottom:6px;"><input type="checkbox" name="al-event" value="sell_flag" checked> Negative Sentiment Sell Flags</label>
+                                <label class="checkbox-row" style="margin-bottom:0;"><input type="checkbox" name="al-event" value="trade" checked> Paper &amp; Broker Trades</label>
+                            </div>
+                            <button type="submit" class="btn btn-primary" style="width:100%; padding:10px;">Save Alert Channel</button>
+                        </form>
+                    </div>
+                </div>
+            </section>
+
+            <!-- VIEW 8: ALPACA PAPER BROKER -->
+            <section id="view-broker" class="view-section">
+                <div class="view-header">
+                    <div>
+                        <h1>Alpaca Markets Broker</h1>
+                        <p class="view-subtitle">Route desk orders directly to your Alpaca Paper (or Live) account with real-time positions and order status.</p>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:10px;">
+                        <span id="broker-mode-badge" class="tier-tag mono">PAPER</span>
+                        <button id="refresh-broker-btn" class="btn">Sync Account</button>
+                    </div>
+                </div>
+
+                <div id="broker-unconfigured-panel" class="panel" style="display:none; margin-bottom:16px;">
+                    <h2 class="panel-title" style="margin-bottom:8px;">Connect Alpaca Paper Trading</h2>
+                    <p class="secondary" style="margin:0 0 12px;">Add your Alpaca Paper API credentials to your server's <code class="mono">.env</code> file and restart the app. Paper trading (<code class="mono">paper-api.alpaca.markets</code>) is enforced by default for safety.</p>
+                    <pre class="code-snippet mono">ALPACA_API_KEY=your_paper_key_id
+ALPACA_SECRET_KEY=your_paper_secret_key
+ALPACA_PAPER=true</pre>
+                </div>
+
+                <div id="broker-connected-wrap">
+                    <div id="broker-kpi-strip" class="kpi-strip">
+                        <div class="kpi-card"><div class="kpi-label">Equity</div><div class="kpi-value mono">—</div></div>
+                        <div class="kpi-card"><div class="kpi-label">Buying Power</div><div class="kpi-value mono">—</div></div>
+                        <div class="kpi-card"><div class="kpi-label">Cash</div><div class="kpi-value mono">—</div></div>
+                        <div class="kpi-card"><div class="kpi-label">Day P&amp;L</div><div class="kpi-value mono">—</div></div>
+                        <div class="kpi-card"><div class="kpi-label">Account Status</div><div class="kpi-value mono">—</div></div>
+                    </div>
+
+                    <div class="portfolio-layout">
+                        <div style="display:flex; flex-direction:column; gap:16px;">
+                            <div class="panel">
+                                <div class="panel-header">
+                                    <h2 class="panel-title">Alpaca Open Positions</h2>
+                                </div>
+                                <div class="table-wrap">
+                                    <table class="data-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Symbol</th>
+                                                <th class="num">Qty</th>
+                                                <th class="num">Avg Entry</th>
+                                                <th class="num">Current</th>
+                                                <th class="num">Market Value</th>
+                                                <th class="num">Unrealized P&amp;L</th>
+                                                <th class="num">Action</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="broker-positions-body">
+                                            <tr><td colspan="7" class="muted" style="text-align:center; padding:20px;">Not connected.</td></tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+
+                            <div class="panel">
+                                <div class="panel-header">
+                                    <h2 class="panel-title">Recent Alpaca Orders</h2>
+                                </div>
+                                <div class="table-wrap">
+                                    <table class="data-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Submitted</th>
+                                                <th>Side</th>
+                                                <th>Symbol</th>
+                                                <th>Type</th>
+                                                <th class="num">Size</th>
+                                                <th>Status</th>
+                                                <th class="num">Action</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="broker-orders-body">
+                                            <tr><td colspan="7" class="muted" style="text-align:center; padding:20px;">No recent orders.</td></tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="panel order-ticket">
+                            <div class="panel-header" style="margin-bottom:12px;">
+                                <h2 class="panel-title">Alpaca Order Ticket</h2>
+                            </div>
+                            <form id="alpaca-order-form" autocomplete="off">
+                                <div class="form-row-2">
+                                    <div class="form-group">
+                                        <label for="alp-side">Side</label>
+                                        <select id="alp-side" class="select">
+                                            <option value="buy">BUY</option>
+                                            <option value="sell">SELL</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="alp-type">Order Type</label>
+                                        <select id="alp-type" class="select">
+                                            <option value="market">Market</option>
+                                            <option value="limit">Limit</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="form-group">
+                                    <label for="alp-symbol">Symbol</label>
+                                    <input id="alp-symbol" class="input mono" type="text" placeholder="e.g. AAPL" style="text-transform:uppercase;" required>
+                                </div>
+                                <div class="form-row-2">
+                                    <div class="form-group">
+                                        <label for="alp-notional">Dollars ($)</label>
+                                        <input id="alp-notional" class="input mono" type="number" step="0.01" min="1" placeholder="e.g. 50">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="alp-qty">Or Shares (Qty)</label>
+                                        <input id="alp-qty" class="input mono" type="number" step="0.0001" min="0" placeholder="Optional">
+                                    </div>
+                                </div>
+                                <div id="alp-limit-group" class="form-group" style="display:none;">
+                                    <label for="alp-limit">Limit Price ($)</label>
+                                    <input id="alp-limit" class="input mono" type="number" step="0.01" min="0">
+                                </div>
+                                <div class="form-row-2">
+                                    <div class="form-group">
+                                        <label for="alp-sl">Bracket Stop ($)</label>
+                                        <input id="alp-sl" class="input mono" type="number" step="0.01" min="0" placeholder="Optional">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="alp-tp">Bracket Target ($)</label>
+                                        <input id="alp-tp" class="input mono" type="number" step="0.01" min="0" placeholder="Optional">
+                                    </div>
+                                </div>
+                                <button type="submit" id="alp-submit-btn" class="btn btn-bull" style="width:100%; padding:10px;">Route Order to Alpaca</button>
+                            </form>
+                        </div>
                     </div>
                 </div>
             </section>

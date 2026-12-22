@@ -176,3 +176,142 @@ def test_performance_tracker_timezone_handling(monkeypatch):
     assert perf is not None
     expected = round(((df['Close'].iloc[20] - df['Close'].iloc[5]) / df['Close'].iloc[5]) * 100.0, 2)
     assert perf == expected
+
+
+def test_walk_forward_backtester_and_metrics():
+    import backtester
+
+    frames = {
+        'NVDA': _make_synthetic_ohlcv(start_price=100.0, trend=0.003, days=260, volume=2_000_000),
+        'AAPL': _make_synthetic_ohlcv(start_price=150.0, trend=0.001, days=260, volume=1_500_000),
+        'LAGG': _make_synthetic_ohlcv(start_price=80.0, trend=-0.002, days=260, volume=800_000),
+        'SPY': _make_synthetic_ohlcv(start_price=500.0, trend=0.0008, days=260, volume=5_000_000),
+    }
+
+    result = backtester.run_backtest(
+        tickers=['NVDA', 'AAPL', 'LAGG'],
+        mode='growth',
+        lookback_days=140,
+        rebalance_days=10,
+        top_k=2,
+        initial_capital=10000.0,
+        min_score=50.0,
+        stop_loss_pct=8,
+        take_profit_pct=25,
+        benchmark='SPY',
+        frames_override=frames,
+    )
+
+    m = result['metrics']
+    assert len(result['equity_curve']) == result['config']['lookback_days']
+    assert m['final_equity'] > 0
+    assert m['total_trades'] >= 1
+    assert m['max_drawdown_pct'] <= 0.0
+    assert 'alpha_pct' in m and 'sharpe_ratio' in m and 'win_rate_pct' in m
+
+
+def test_alerts_channels_masking_and_dispatch(isolated_env, monkeypatch):
+    import alerts
+    import app as app_module
+
+    sent_calls = []
+
+    class FakeResp:
+        def raise_for_status(self):
+            return None
+
+    def fake_post(url, json=None, timeout=10):
+        sent_calls.append((url, json))
+        return FakeResp()
+
+    monkeypatch.setattr(alerts.requests, 'post', fake_post)
+    client = app_module.app.test_client()
+
+    # Create Discord channel
+    r = client.post('/api/alerts/channels', json={
+        'name': 'Desk Discord',
+        'channel_type': 'discord',
+        'target_url': 'https://discord.com/api/webhooks/1234567890/secret-token-xyz',
+        'events': ['daily_pick', 'sell_flag', 'trade'],
+        'min_score': 70,
+    })
+    assert r.status_code == 201
+    cid = r.get_json()['id']
+
+    # Verify secrets are masked on GET
+    overview = client.get('/api/alerts').get_json()
+    assert len(overview['channels']) == 1
+    assert overview['channels'][0]['target_url'] == ''
+    assert 'secret-token' not in overview['channels'][0]['target_preview']
+
+    # Low-score pick should NOT fire when min_score=70
+    low = alerts.notify_daily_pick('Hot Momentum', {'ticker': 'LOW', 'composite_score': 55.0, 'grade': 'B', 'price': 10.0})
+    assert low == []
+
+    # High-score pick SHOULD fire and log
+    high = alerts.notify_daily_pick('Hot Momentum', {'ticker': 'NVDA', 'composite_score': 82.0, 'grade': 'A', 'price': 140.0})
+    assert len(high) == 1 and high[0]['status'] == 'sent'
+    assert len(sent_calls) == 1
+    assert 'embeds' in sent_calls[0][1]
+
+    # Test signal route + toggle + delete
+    test_r = client.post('/api/alerts/test', json={'channel_id': cid})
+    assert test_r.status_code == 200
+    assert test_r.get_json()['results'][0]['status'] == 'sent'
+
+    assert client.patch(f'/api/alerts/channels/{cid}', json={'enabled': False}).status_code == 200
+    assert client.delete(f'/api/alerts/channels/{cid}').status_code == 200
+
+
+def test_alpaca_broker_unconfigured_and_mocked_order(isolated_env, monkeypatch):
+    import app as app_module
+    import broker
+
+    monkeypatch.delenv('ALPACA_API_KEY', raising=False)
+    monkeypatch.delenv('ALPACA_SECRET_KEY', raising=False)
+    client = app_module.app.test_client()
+
+    # Unconfigured state returns clean guidance
+    unconf = client.get('/api/broker/alpaca')
+    assert unconf.status_code == 200
+    assert unconf.get_json()['configured'] is False
+    assert unconf.get_json()['mode'] == 'paper'
+
+    # Configure mock Alpaca credentials & responses
+    monkeypatch.setenv('ALPACA_API_KEY', 'PK_TEST_KEY')
+    monkeypatch.setenv('ALPACA_SECRET_KEY', 'SK_TEST_SECRET')
+    monkeypatch.setenv('ALPACA_PAPER', 'true')
+
+    def fake_request(method, path, params=None, json_body=None):
+        if method == 'GET' and path == '/v2/account':
+            return {'account_number': 'PA1234', 'status': 'ACTIVE', 'equity': '100500.00', 'last_equity': '100000.00', 'cash': '50000.00', 'buying_power': '100000.00'}
+        if method == 'GET' and path == '/v2/positions':
+            return [{'symbol': 'AAPL', 'qty': '2', 'avg_entry_price': '200', 'current_price': '210', 'market_value': '420', 'unrealized_pl': '20', 'unrealized_plpc': '0.05'}]
+        if method == 'GET' and path == '/v2/orders':
+            return []
+        if method == 'POST' and path == '/v2/orders':
+            assert json_body['symbol'] == 'MSFT'
+            assert json_body['notional'] == '50.0'
+            return {'id': 'ord-123', 'symbol': 'MSFT', 'side': 'buy', 'status': 'accepted', 'type': 'market', 'notional': '50.0'}
+        if method == 'DELETE' and path == '/v2/orders/ord-123':
+            return {}
+        return {}
+
+    monkeypatch.setattr(broker, '_request', fake_request)
+
+    ov = client.get('/api/broker/alpaca').get_json()
+    assert ov['configured'] is True
+    assert ov['account']['equity'] == 100500.0
+    assert len(ov['positions']) == 1
+
+    ord_r = client.post('/api/broker/alpaca/order', json={'symbol': 'MSFT', 'side': 'buy', 'notional': 50})
+    assert ord_r.status_code == 201
+    assert ord_r.get_json()['order']['id'] == 'ord-123'
+
+    # Bracket order with notional must be rejected cleanly with 400
+    bad_bracket = client.post('/api/broker/alpaca/order', json={'symbol': 'MSFT', 'side': 'buy', 'notional': 50, 'stop_loss': 400, 'take_profit': 500})
+    assert bad_bracket.status_code == 400
+
+    cancel_r = client.delete('/api/broker/alpaca/order/ord-123')
+    assert cancel_r.status_code == 200
+
