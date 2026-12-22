@@ -453,7 +453,12 @@
                                 <tr>
                                     <td><strong>Auto-Invest Trigger</strong></td>
                                     <td class="mono secondary">POST /api/trigger-investment/&lt;portfolio&gt;</td>
-                                    <td>Protected — Screens top candidate &amp; executes automated paper buy</td>
+                                    <td>Protected — Screens top candidate, executes paper buy &amp; alerts Discord</td>
+                                </tr>
+                                <tr>
+                                    <td><strong>Discord Daily Digest</strong></td>
+                                    <td class="mono secondary">POST /api/run-discord-digest</td>
+                                    <td>Async (202) — Sends benchmarks, all 4 daily picks, portfolio P&amp;L &amp; risk flags to Discord</td>
                                 </tr>
                             </tbody>
                         </table>
@@ -577,10 +582,13 @@
             <section id="view-alerts" class="view-section">
                 <div class="view-header">
                     <div>
-                        <h1>Signal Alerts &amp; Webhooks</h1>
-                        <p class="view-subtitle">Dispatch high-conviction daily picks, negative sentiment sell flags, and trade executions to Discord, Telegram, or custom webhooks.</p>
+                        <h1>Signal Alerts &amp; Discord</h1>
+                        <p class="view-subtitle">Send daily market digests, high-conviction picks, negative sentiment sell flags, and trade executions to Discord, Telegram, or custom webhooks.</p>
                     </div>
-                    <button id="alerts-test-all-btn" class="btn btn-primary">Send Test Signal</button>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                        <button id="alerts-digest-btn" class="btn btn-bull">Send Daily Digest</button>
+                        <button id="alerts-test-all-btn" class="btn btn-primary">Send Test Signal</button>
+                    </div>
                 </div>
 
                 <div class="portfolio-layout">
@@ -588,7 +596,7 @@
                         <div class="panel">
                             <div class="panel-header">
                                 <h2 class="panel-title">Configured Channels</h2>
-                                <span class="muted" style="font-size:12px;">Env vars + saved channels</span>
+                                <span class="muted" style="font-size:12px;">Env vars (<code class="mono">DISCORD_WEBHOOK_URL</code>) + saved channels</span>
                             </div>
                             <div class="table-wrap">
                                 <table class="data-table">
@@ -608,6 +616,38 @@
                                     </tbody>
                                 </table>
                             </div>
+                        </div>
+
+                        <div class="panel">
+                            <div class="panel-header">
+                                <h2 class="panel-title">Broadcast Custom Message</h2>
+                                <span class="muted" style="font-size:12px;">Posts immediately to all active channels</span>
+                            </div>
+                            <form id="alert-custom-form" autocomplete="off">
+                                <div class="form-row-2">
+                                    <div class="form-group">
+                                        <label for="al-msg-title">Title</label>
+                                        <input id="al-msg-title" class="input" type="text" placeholder="e.g. Watchlist Breakout" required>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="al-msg-ticker">Ticker (optional)</label>
+                                        <input id="al-msg-ticker" class="input mono" type="text" placeholder="e.g. NVDA" style="text-transform:uppercase;">
+                                    </div>
+                                </div>
+                                <div class="form-group">
+                                    <label for="al-msg-body">Message</label>
+                                    <input id="al-msg-body" class="input" type="text" placeholder="Type your alert note to send to Discord..." required>
+                                </div>
+                                <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                                    <select id="al-msg-severity" class="select" aria-label="Message tone">
+                                        <option value="info">Info (Blue)</option>
+                                        <option value="bull">Bullish (Green)</option>
+                                        <option value="warn">Caution (Amber)</option>
+                                        <option value="bear">Bearish / Risk (Red)</option>
+                                    </select>
+                                    <button type="submit" id="al-msg-send-btn" class="btn btn-primary">Send to Discord / Channels</button>
+                                </div>
+                            </form>
                         </div>
 
                         <div class="panel">
@@ -636,8 +676,11 @@
 
                     <div class="panel order-ticket">
                         <div class="panel-header" style="margin-bottom:12px;">
-                            <h2 class="panel-title">Add Alert Channel</h2>
+                            <h2 class="panel-title">Connect Discord / Webhook</h2>
                         </div>
+                        <p class="secondary" style="font-size:12px; margin:0 0 12px;">
+                            In Discord: <strong>Server Settings → Integrations → Webhooks → New Webhook → Copy Webhook URL</strong>, then paste below (or set <code class="mono">DISCORD_WEBHOOK_URL</code> in <code class="mono">.env</code>).
+                        </p>
                         <form id="alert-channel-form" autocomplete="off">
                             <div class="form-group">
                                 <label for="al-name">Channel Name</label>
@@ -666,8 +709,9 @@
                             <div class="form-group">
                                 <label>Trigger Events</label>
                                 <label class="checkbox-row" style="margin-bottom:6px;"><input type="checkbox" name="al-event" value="daily_pick" checked> Daily Picks</label>
+                                <label class="checkbox-row" style="margin-bottom:6px;"><input type="checkbox" name="al-event" value="daily_digest" checked> Daily Market Digest</label>
                                 <label class="checkbox-row" style="margin-bottom:6px;"><input type="checkbox" name="al-event" value="sell_flag" checked> Negative Sentiment Sell Flags</label>
-                                <label class="checkbox-row" style="margin-bottom:0;"><input type="checkbox" name="al-event" value="trade" checked> Paper &amp; Broker Trades</label>
+                                <label class="checkbox-row" style="margin-bottom:0;"><input type="checkbox" name="al-event" value="trade" checked> Paper, Auto &amp; Broker Trades</label>
                             </div>
                             <button type="submit" class="btn btn-primary" style="width:100%; padding:10px;">Save Alert Channel</button>
                         </form>
