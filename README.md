@@ -1,89 +1,50 @@
-# Stock Picker Web Application
+# Apex Desk — Smart Stock Picker & Paper Trading Platform
 
-This web application helps users discover interesting stocks based on several criteria. It presents a daily "pick" for different categories in a simple, easy-to-use tabbed interface.
+A multi-factor stock screening, smart daily picking, and paper-trading desk platform built with Flask, `yfinance`, TradingView Lightweight Charts, and dual SQLite / MySQL storage.
 
-## Features
+## Key Capabilities
 
-- **Hot Stocks**: Finds stocks from a list of S&P 500 companies that have shown positive growth for 3 or more consecutive days.
-- **Penny Stocks**: Finds stocks priced at $2 or less that meet the same 3-day growth criteria.
-- **Monthly Dividend Stocks**: Shows a daily pick from a list of stocks and ETFs known to pay monthly dividends.
-- **High Yield Dividends**: Shows a daily pick from a list of stocks and ETFs known for their high dividend yields.
+- **Multi-Factor Smart Stock Picker (`scoring.py`)**: Scores candidates on a transparent **0–100 composite scale** (with `A+`–`D` grades, signal tags, and factor breakdowns) across trend structure (SMA50/200, Golden Cross), momentum (RSI-14, MACD, multi-day streaks), liquidity/relative volume, fundamentals, and Marketaux news sentiment. Dividend categories are screened on yield quality (avoiding yield traps), payout sustainability, trend health, and volatility.
+- **Dark-Mode Trading Desk UI (`templates/index.html`, `static/style.css`, `static/app.js`)**:
+  - Live market tape (`SPY`, `QQQ`, `DIA`, `IWM`, `VIX`) and NYSE open/closed status.
+  - Slide-over **Stock Inspector** with interactive candlestick + volume + SMA50/SMA200 charts, fundamentals, factor scorecards, and latest headlines.
+  - **Interactive Screener** with category, scoring mode, sector, max price, and S&P 500 filters.
+  - **Paper Trading Desk** with aggregated open positions, weighted-average cost basis, unrealized & realized P&L, sector allocation, stop-loss / take-profit alerts, sell-flag warnings, and a Buy/Sell/Deposit order ticket.
+  - **Closed-Loop Performance & Alpha** tracking 7/30/90-day returns benchmarked against `SPY`.
+- **Historical Strategy Backtester (`backtester.py`)**: Look-ahead-free walk-forward simulation over 6M–18M windows with configurable rebalance cadence, top-K holdings, minimum composite score, optional stop-loss/take-profit exits, Sharpe ratio, CAGR, max drawdown, profit factor, and dual-line equity curve vs. `SPY`.
+- **Signal Alerts & Webhooks (`alerts.py`)**: Dispatches high-conviction daily picks, negative-sentiment sell flags, and trade executions to **Discord** embeds, **Telegram** bots, or generic JSON webhooks (Slack/n8n) with score thresholds and a delivery audit log.
+- **Alpaca Paper / Live Broker (`broker.py`)**: Connects to Alpaca Markets (`paper-api.alpaca.markets` by default) to view real account equity/buying power, sync open positions, route market/limit/bracket orders, cancel orders, and close positions.
+- **Dual Database Backend (`database.py`)**: Automatically uses **SQLite** (`stocks.db`) out of the box for local development with starter seed data, or **MySQL** in production when `DB_HOST` is configured, with idempotent schema auto-migration.
+- **Secured Async Pipelines (`jobs.py`, `app.py`)**: All cron/n8n maintenance routes (`/api/run-scraper`, `/api/run-enrichment`, `/api/run-sentiment-analysis`, `/api/run-performance-tracker`) and `/api/trigger-investment/<portfolio>` enforce `X-API-Key` authentication and execute long-running jobs asynchronously in background threads with `job_runs` history logging.
 
-## Running the Web Application
-
-### 1. Installation
-
-First, clone the repository and navigate into the project directory. Then, install the required Python packages using pip:
+## Quick Start (Local Development)
 
 ```bash
 pip install -r requirements.txt
-```
-
-### 2. Running the App
-
-To start the Flask development server, run the following command:
-
-```bash
 python app.py
 ```
 
-The application will be available at `http://127.0.0.1:5001`.
+By default (without `DB_HOST` set), the app initializes `stocks.db`, seeds starter tickers and a default watchlist, and runs on `http://127.0.0.1:5001`.
 
-### 3. Deployment
+## Environment Variables (`.env`)
 
-For instructions on how to deploy this application to a production server using Gunicorn and Apache2, please see the `DEPLOY.md` file.
+| Variable | Description |
+| --- | --- |
+| `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | Optional MySQL connection (omit or set `DB_BACKEND=sqlite` for local SQLite) |
+| `SCRAPER_API_KEY` | Required `X-API-Key` header for protected automation endpoints |
+| `ALPHAVANTAGE_API_KEY` | Used by `scraper.py` (`LISTING_STATUS`) |
+| `MARKETAUX_API_KEY` | Optional news sentiment API key (falls back to Yahoo Finance headlines when unset) |
+| `DISCORD_WEBHOOK_URL` | Optional Discord webhook for automatic signal alerts |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Optional Telegram bot credentials for signal alerts |
+| `ALERT_WEBHOOK_URL` | Optional generic JSON webhook (Slack / n8n / Zapier) |
+| `ALPACA_API_KEY`, `ALPACA_SECRET_KEY` | Optional Alpaca Markets API credentials |
+| `ALPACA_PAPER` | Defaults to `true` (`paper-api.alpaca.markets`); set `false` only for live trading |
+| `PORT` | Server port (default `5001`) |
 
----
+## Running Tests
 
-## Data Scraper (`scraper.py`)
-
-This project includes a standalone script, `scraper.py`, designed to build lists of stocks for different categories by scraping financial websites.
-
-### Data Management
-
-The application's stock lists are managed via an SQLite database (`stocks.db`). This database is the central source of truth for the ticker lists used in each category.
-
-The database is populated in two ways:
-1.  **Initial Seeding**: When `app.py` is run for the first time, it will create the database and seed it with starter lists for the "Hot Stocks", "Penny Stocks", and "High Yield Dividends" categories.
-2.  **Web Scraping**: The `scraper.py` script is designed to dynamically update the database with fresh ticker lists from online sources.
-
-### Running the Scraper
-
-The scraper script (`scraper.py`) is designed to run periodically (e.g., via a daily cron job) to keep the database updated.
-
-It currently scrapes the following categories from different sources:
--   **Monthly Dividend Stocks**: from `simplysafedividends.com`
--   **High Yield Dividends**: from `kiplinger.com`
-
-When you run the script, it will:
-1.  Fetch the latest tickers from these sources.
-2.  Add any new tickers to the database.
-3.  Update the `last_seen_date` for tickers that are still present on the lists.
-4.  After processing all sources, it will automatically **prune** any tickers that have not been seen on a list for a long time (default is 90 days), keeping the database clean and relevant.
-
-To run the scraper manually:
 ```bash
-python scraper.py
+pytest
 ```
-For instructions on how to automate this script, see the `DEPLOY.md` file.
 
----
-
-## Manual Ticker Updates (`update_tickers.py`)
-
-For categories where a reliable scraper is not available (e.g., 'High Yield', 'Penny Stocks'), you can use the `update_tickers.py` script to manually replace the list for a category.
-
-### How to Use
-
-1.  **Run the script** from your terminal:
-    ```bash
-    python update_tickers.py
-    ```
-
-2.  **Choose a category**: The script will display a list of available categories to update. Enter the number corresponding to your choice.
-
-3.  **Paste the new tickers**: The script will prompt you to paste a new, comma-separated list of tickers.
-
-4.  **Confirm**: Review the parsed list and confirm the action. The script will then delete the old list for that category and insert the new one.
-
-**Note**: Web scraping can be fragile and may break if the source website changes its layout. This script is intended as a starting point for building a more robust data collection system.
+For production deployment with Gunicorn, Apache2, and MySQL automation schedules, see `DEPLOY.md`.

@@ -3,207 +3,846 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Stock Picks</title>
+    <title>Apex Desk — Smart Stock Picker & Paper Trading Platform</title>
+    <meta name="description" content="Multi-factor stock screener, smart daily picks with transparent scoring, interactive candlestick charts, and paper-trading portfolio analytics.">
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230ea5e9'/%3E%3Ctext x='16' y='21' font-family='monospace' font-weight='700' font-size='14' text-anchor='middle' fill='%23061018'%3EAD%3C/text%3E%3C/svg%3E">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js" defer></script>
 </head>
 <body>
-    <div class="container">
-        <div id="timer-container">
-            Next pick in: <span id="countdown"></span>
-        </div>
-        <div class="tabs">
-            <button class="tab-link active" onclick="openTab(event, 'HotStocks')">Hot Stocks</button>
-            <button class="tab-link" onclick="openTab(event, 'PennyStocks')">$5 or Less</button>
-            <button class="tab-link" onclick="openTab(event, 'MonthlyDividend')">Monthly Dividend</button>
-            <button class="tab-link" onclick="openTab(event, 'HighYield')">High Yield</button>
-            <button class="tab-link" onclick="openTab(event, 'PortfolioMain')">$5 Portfolio</button>
-            <button class="tab-link" onclick="openTab(event, 'PortfolioMonthly')">$5 Monthly Portfolio</button>
-            <button class="tab-link" onclick="openTab(event, 'PortfolioDaily')">$5 Daily Portfolio</button>
-            <button class="tab-link" onclick="openTab(event, 'PortfolioHighYield')">$5 High Yield Portfolio</button>
+    <!-- Top Market Tape Bar -->
+    <header class="topbar">
+        <div class="topbar-brand">
+            <div class="brand-mark">AD</div>
+            <div>
+                <div class="brand-title">APEX DESK</div>
+                <div class="brand-sub">Smart Picker &amp; Paper Desk</div>
+            </div>
         </div>
 
-        <div id="HotStocks" class="tab-content" style="display:block;">
-            <h1>Hot Stock of the Day</h1>
-            <div id="hot-daily-pick" class="daily-pick-container"></div>
-            <h2>Historical Picks</h2>
-            <div id="hot-historical-picks" class="historical-picks-container"><ul></ul></div>
-        </div>
-        <div id="PennyStocks" class="tab-content">
-            <h1>Pick of the Day ($5 or Less)</h1>
-            <div id="penny-daily-pick" class="daily-pick-container"></div>
-            <h2>Historical Picks</h2>
-            <div id="penny-historical-picks" class="historical-picks-container"><ul></ul></div>
-        </div>
-        <div id="MonthlyDividend" class="tab-content">
-            <h1>Monthly Dividend Pick of the Day</h1>
-            <div id="monthly-daily-pick" class="daily-pick-container"></div>
-            <h2>Historical Picks</h2>
-            <div id="monthly-historical-picks" class="historical-picks-container"><ul></ul></div>
-        </div>
-        <div id="HighYield" class="tab-content">
-            <h1>High Yield Pick of the Day</h1>
-            <div id="high-yield-daily-pick" class="daily-pick-container"></div>
-            <h2>Historical Picks</h2>
-            <div id="high-yield-historical-picks" class="historical-picks-container"><ul></ul></div>
+        <div id="market-tape" class="market-tape" aria-label="Market Benchmarks">
+            <span class="secondary mono" style="font-size:12px;">Loading benchmarks...</span>
         </div>
 
-        <div id="PortfolioMain" class="tab-content">
-            <h1>$5 a Week Portfolio</h1>
-            <div id="portfolio-summary-main" class="portfolio-summary"></div>
-            <h2>Holdings</h2>
-            <table id="portfolio-holdings-main"><thead></thead><tbody></tbody></table>
+        <div class="topbar-right">
+            <div id="market-status-pill" class="market-status-pill">
+                <span id="market-status-dot" class="status-dot"></span>
+                <span id="market-status-text">NYSE</span>
+            </div>
+            <div class="countdown-box mono" title="Next automated 8:00 AM ET pick cycle">
+                Next pick: <span id="countdown">--:--:--</span>
+            </div>
+            <form id="quick-search-form" class="quick-search" autocomplete="off">
+                <input id="quick-search-input" type="text" placeholder="Inspect ticker..." aria-label="Inspect ticker symbol" maxlength="12">
+            </form>
         </div>
-        <div id="PortfolioMonthly" class="tab-content">
-            <h1>$5 a Week Monthly Dividends Portfolio</h1>
-            <div id="portfolio-summary-monthly_dividend" class="portfolio-summary"></div>
-            <h2>Holdings</h2>
-            <table id="portfolio-holdings-monthly_dividend"><thead></thead><tbody></tbody></table>
-        </div>
-        <div id="PortfolioDaily" class="tab-content">
-            <h1>$5 Daily Portfolio (Trading Days Only)</h1>
-            <div id="portfolio-summary-daily_investment" class="portfolio-summary"></div>
-            <h2>Holdings</h2>
-            <table id="portfolio-holdings-daily_investment"><thead></thead><tbody></tbody></table>
-        </div>
-        <div id="PortfolioHighYield" class="tab-content">
-            <h1>$5 a Week High Yield Portfolio</h1>
-            <div id="portfolio-summary-high_yield_investment" class="portfolio-summary"></div>
-            <h2>Holdings</h2>
-            <table id="portfolio-holdings-high_yield_investment"><thead></thead><tbody></tbody></table>
-        </div>
+    </header>
+
+    <div class="desk-shell">
+        <!-- Sidebar Navigation & Watchlist -->
+        <aside class="sidebar">
+            <div>
+                <div class="nav-section-label">Workspace</div>
+                <nav class="nav-list" aria-label="Primary navigation">
+                    <button class="nav-btn active" data-view="picks" id="nav-picks">
+                        <span>Daily Picks</span>
+                        <span class="nav-badge">4</span>
+                    </button>
+                    <button class="nav-btn" data-view="screener" id="nav-screener">
+                        <span>Screener</span>
+                        <span class="nav-badge">LIVE</span>
+                    </button>
+                    <button class="nav-btn" data-view="portfolios" id="nav-portfolios">
+                        <span>Paper Portfolios</span>
+                        <span class="nav-badge">4</span>
+                    </button>
+                    <button class="nav-btn" data-view="backtester" id="nav-backtester">
+                        <span>Backtester</span>
+                        <span class="nav-badge">SIM</span>
+                    </button>
+                    <button class="nav-btn" data-view="alerts" id="nav-alerts">
+                        <span>Signal Alerts</span>
+                        <span class="nav-badge">HOOK</span>
+                    </button>
+                    <button class="nav-btn" data-view="broker" id="nav-broker">
+                        <span>Alpaca Broker</span>
+                        <span class="nav-badge">API</span>
+                    </button>
+                    <button class="nav-btn" data-view="analytics" id="nav-analytics">
+                        <span>Performance</span>
+                        <span class="nav-badge">ALPHA</span>
+                    </button>
+                    <button class="nav-btn" data-view="pipelines" id="nav-pipelines">
+                        <span>Pipelines</span>
+                        <span class="nav-badge" id="nav-db-badge">DB</span>
+                    </button>
+                </nav>
+            </div>
+
+            <div class="watchlist-panel">
+                <div class="nav-section-label" style="padding-bottom:2px;">Watchlist</div>
+                <form id="watchlist-add-form" class="watchlist-add" autocomplete="off">
+                    <input id="watchlist-ticker-input" type="text" placeholder="Add symbol..." maxlength="12" aria-label="Add ticker to watchlist">
+                    <button type="submit" class="btn btn-sm">Add</button>
+                </form>
+                <div id="watchlist-items" class="watchlist-items">
+                    <div class="loading-state" style="padding:14px 0;"><span class="spinner-inline"></span></div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Main Workspace -->
+        <main class="workspace">
+            <!-- VIEW 1: DAILY PICKS -->
+            <section id="view-picks" class="view-section active">
+                <div class="view-header">
+                    <div>
+                        <h1>Smart Daily Picks</h1>
+                        <p class="view-subtitle">Multi-factor 0–100 composite scoring across trend, momentum, liquidity, quality, and sentiment.</p>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <div class="seg-tabs" id="pick-category-tabs" role="tablist">
+                            <button class="seg-tab active" data-category="hot_stock">Hot Momentum</button>
+                            <button class="seg-tab" data-category="penny_stock">$5 or Less</button>
+                            <button class="seg-tab" data-category="monthly_dividend">Monthly Div</button>
+                            <button class="seg-tab" data-category="high_yield_dividend">High Yield</button>
+                        </div>
+                        <button id="rescan-btn" class="btn">Rescan Now</button>
+                    </div>
+                </div>
+
+                <div class="pick-hero-grid">
+                    <div id="featured-pick-panel" class="panel">
+                        <div class="loading-state"><span class="spinner-inline"></span> Scoring universe...</div>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-header">
+                            <h2 class="panel-title">Top Ranked Candidates</h2>
+                            <span class="muted mono" style="font-size:11.5px;">Click to inspect</span>
+                        </div>
+                        <div id="top-candidates-list" class="candidate-list">
+                            <div class="loading-state"><span class="spinner-inline"></span></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2 class="panel-title">Historical Pick Ledger &amp; Tracked Alpha</h2>
+                        <span class="muted" style="font-size:12px;">Returns measured at 7d, 30d, and 90d vs. SPY</span>
+                    </div>
+                    <div class="table-wrap">
+                        <table class="data-table" id="picks-history-table">
+                            <thead>
+                                <tr>
+                                    <th>Date</th>
+                                    <th>Ticker</th>
+                                    <th>Tier</th>
+                                    <th class="num">Score</th>
+                                    <th class="num">Entry</th>
+                                    <th class="num">7d Return</th>
+                                    <th class="num">30d Return</th>
+                                    <th class="num">90d Return</th>
+                                    <th class="num">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="picks-history-body">
+                                <tr><td colspan="9"><div class="loading-state"><span class="spinner-inline"></span></div></td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- VIEW 2: INTERACTIVE SCREENER -->
+            <section id="view-screener" class="view-section">
+                <div class="view-header">
+                    <div>
+                        <h1>Interactive Universe Screener</h1>
+                        <p class="view-subtitle">Filter and score securities live across technical structure, RSI timing, relative volume, and dividend quality.</p>
+                    </div>
+                </div>
+
+                <form id="screener-filter-form" class="filter-bar">
+                    <select id="scr-category" class="select" aria-label="Category">
+                        <option value="all">All Categories</option>
+                        <option value="hot_stock">Hot Momentum (S&amp;P + ETFs)</option>
+                        <option value="penny_stock">$5 or Less</option>
+                        <option value="monthly_dividend">Monthly Dividends</option>
+                        <option value="high_yield_dividend">High-Yield Dividends</option>
+                        <option value="etf">ETFs</option>
+                        <option value="bond">Bond ETFs</option>
+                    </select>
+                    <select id="scr-mode" class="select" aria-label="Scoring mode">
+                        <option value="growth">Growth / Momentum Score</option>
+                        <option value="dividend">Dividend Quality Score</option>
+                    </select>
+                    <select id="scr-sector" class="select" aria-label="Sector">
+                        <option value="">All Sectors</option>
+                    </select>
+                    <input id="scr-max-price" class="input mono" type="number" step="0.01" min="0" placeholder="Max Price $" style="width:118px;">
+                    <input id="scr-search" class="input" type="text" placeholder="Ticker or name..." style="width:155px;">
+                    <label class="checkbox-row" style="margin:0;">
+                        <input id="scr-sp500" type="checkbox"> S&amp;P 500 only
+                    </label>
+                    <button type="submit" class="btn btn-primary" id="scr-run-btn">Run Screen</button>
+                </form>
+
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2 class="panel-title">Ranked Matches</h2>
+                        <span id="screener-count" class="muted mono" style="font-size:12px;">—</span>
+                    </div>
+                    <div class="table-wrap">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Ticker</th>
+                                    <th>Score</th>
+                                    <th>Tier</th>
+                                    <th class="num">Price</th>
+                                    <th class="num">1D %</th>
+                                    <th class="num">RSI(14)</th>
+                                    <th class="num">Rel Vol</th>
+                                    <th class="num">Yield</th>
+                                    <th>Signals</th>
+                                    <th class="num">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody id="screener-tbody">
+                                <tr><td colspan="10" class="muted" style="text-align:center; padding:24px;">Click "Run Screen" to rank securities.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- VIEW 3: PAPER PORTFOLIOS -->
+            <section id="view-portfolios" class="view-section">
+                <div class="view-header">
+                    <div>
+                        <h1>Paper Trading Desk</h1>
+                        <p class="view-subtitle">Aggregated cost basis, live unrealized &amp; realized P&amp;L, sector exposure, and manual order execution.</p>
+                    </div>
+                    <div class="seg-tabs" id="portfolio-tabs" role="tablist">
+                        <button class="seg-tab active" data-portfolio="main">$5 Main</button>
+                        <button class="seg-tab" data-portfolio="daily_investment">$5 Daily</button>
+                        <button class="seg-tab" data-portfolio="monthly_dividend">$5 Monthly Div</button>
+                        <button class="seg-tab" data-portfolio="high_yield_investment">$5 High Yield</button>
+                    </div>
+                </div>
+
+                <div id="portfolio-kpi-strip" class="kpi-strip">
+                    <div class="kpi-card"><div class="kpi-label">Total Assets</div><div class="kpi-value mono">—</div></div>
+                    <div class="kpi-card"><div class="kpi-label">Market Value</div><div class="kpi-value mono">—</div></div>
+                    <div class="kpi-card"><div class="kpi-label">Unrealized P&amp;L</div><div class="kpi-value mono">—</div></div>
+                    <div class="kpi-card"><div class="kpi-label">Realized P&amp;L</div><div class="kpi-value mono">—</div></div>
+                    <div class="kpi-card"><div class="kpi-label">Cash Balance</div><div class="kpi-value mono">—</div></div>
+                </div>
+
+                <div class="portfolio-layout">
+                    <div style="display:flex; flex-direction:column; gap:16px;">
+                        <div class="panel">
+                            <div class="panel-header">
+                                <h2 class="panel-title">Open Positions</h2>
+                                <div class="seg-tabs" id="portfolio-subview-tabs">
+                                    <button class="seg-tab active" data-subview="positions">Positions</button>
+                                    <button class="seg-tab" data-subview="transactions">Trade Ledger</button>
+                                </div>
+                            </div>
+
+                            <div id="portfolio-positions-wrap" class="table-wrap">
+                                <table class="data-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Ticker</th>
+                                            <th>Flags</th>
+                                            <th class="num">Shares</th>
+                                            <th class="num">Avg Cost</th>
+                                            <th class="num">Price</th>
+                                            <th class="num">Value</th>
+                                            <th class="num">Unrealized P&amp;L</th>
+                                            <th class="num">Wt %</th>
+                                            <th class="num">Action</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="portfolio-positions-body">
+                                        <tr><td colspan="9"><div class="loading-state"><span class="spinner-inline"></span></div></td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            <div id="portfolio-transactions-wrap" class="table-wrap" style="display:none;">
+                                <table class="data-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Date</th>
+                                            <th>Side</th>
+                                            <th>Ticker</th>
+                                            <th class="num">Shares</th>
+                                            <th class="num">Exec Price</th>
+                                            <th class="num">Total</th>
+                                            <th>Notes</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="portfolio-transactions-body"></tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <div class="panel">
+                            <div class="panel-header">
+                                <h2 class="panel-title">Sector Allocation</h2>
+                            </div>
+                            <div id="sector-allocation-list" class="sector-bars">
+                                <div class="muted" style="font-size:13px;">No open positions yet.</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Order Execution Ticket -->
+                    <div class="panel order-ticket">
+                        <div class="panel-header" style="margin-bottom:12px;">
+                            <h2 class="panel-title">Order Ticket</h2>
+                            <span id="ticket-portfolio-label" class="muted mono" style="font-size:11.5px;">main</span>
+                        </div>
+                        <div class="seg-tabs" id="order-side-tabs" style="width:100%; margin-bottom:14px;">
+                            <button class="seg-tab active" data-side="BUY" style="flex:1;">Buy</button>
+                            <button class="seg-tab" data-side="SELL" style="flex:1;">Sell</button>
+                            <button class="seg-tab" data-side="DEPOSIT" style="flex:1;">Deposit</button>
+                        </div>
+
+                        <form id="order-ticket-form" autocomplete="off">
+                            <div id="order-ticker-group" class="form-group">
+                                <label for="order-ticker">Symbol</label>
+                                <input id="order-ticker" class="input mono" type="text" placeholder="e.g. NVDA" style="text-transform:uppercase;">
+                            </div>
+
+                            <div id="order-amount-group" class="form-group">
+                                <label for="order-amount" id="order-amount-label">Dollar Amount ($)</label>
+                                <input id="order-amount" class="input mono" type="number" step="0.01" min="0.01" value="25.00">
+                            </div>
+
+                            <div id="order-shares-group" class="form-group" style="display:none;">
+                                <label for="order-shares">Shares to Sell</label>
+                                <input id="order-shares" class="input mono" type="number" step="0.0001" min="0">
+                            </div>
+
+                            <div id="order-risk-group" class="form-row-2">
+                                <div class="form-group">
+                                    <label for="order-stop-loss">Stop Loss ($)</label>
+                                    <input id="order-stop-loss" class="input mono" type="number" step="0.01" min="0" placeholder="Optional">
+                                </div>
+                                <div class="form-group">
+                                    <label for="order-take-profit">Take Profit ($)</label>
+                                    <input id="order-take-profit" class="input mono" type="number" step="0.01" min="0" placeholder="Optional">
+                                </div>
+                            </div>
+
+                            <label id="order-use-cash-row" class="checkbox-row">
+                                <input id="order-use-cash" type="checkbox">
+                                Fund from existing portfolio cash balance
+                            </label>
+
+                            <label id="order-sell-all-row" class="checkbox-row" style="display:none;">
+                                <input id="order-sell-all" type="checkbox">
+                                Liquidate entire position (Sell 100%)
+                            </label>
+
+                            <div id="order-notes-group" class="form-group">
+                                <label for="order-notes">Trade Thesis / Notes</label>
+                                <input id="order-notes" class="input" type="text" placeholder="e.g. Golden Cross entry">
+                            </div>
+
+                            <button type="submit" id="order-submit-btn" class="btn btn-bull" style="width:100%; padding:10px;">
+                                Execute Paper Buy
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            </section>
+
+            <!-- VIEW 4: PERFORMANCE ANALYTICS -->
+            <section id="view-analytics" class="view-section">
+                <div class="view-header">
+                    <div>
+                        <h1>Strategy Performance &amp; Alpha</h1>
+                        <p class="view-subtitle">Closed-loop evaluation of past picks at 7, 30, and 90-day horizons benchmarked against SPY.</p>
+                    </div>
+                    <button id="refresh-analytics-btn" class="btn">Refresh</button>
+                </div>
+
+                <div id="analytics-summary-grid" class="analytics-grid">
+                    <div class="loading-state"><span class="spinner-inline"></span></div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2 class="panel-title">Recent Tracked Pick Outcomes</h2>
+                    </div>
+                    <div class="table-wrap">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Pick Date</th>
+                                    <th>Category</th>
+                                    <th>Ticker</th>
+                                    <th class="num">Score</th>
+                                    <th class="num">Horizon</th>
+                                    <th class="num">Pick Return</th>
+                                    <th class="num">SPY Return</th>
+                                    <th class="num">Alpha</th>
+                                </tr>
+                            </thead>
+                            <tbody id="analytics-tracked-body">
+                                <tr><td colspan="8" class="muted" style="text-align:center; padding:24px;">No tracked 7/30/90-day outcomes recorded yet.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- VIEW 5: PIPELINES & SYSTEM -->
+            <section id="view-pipelines" class="view-section">
+                <div class="view-header">
+                    <div>
+                        <h1>Automation Pipelines &amp; Job History</h1>
+                        <p class="view-subtitle">All maintenance endpoints run asynchronously in the background and are secured with <code class="mono">X-API-Key</code>.</p>
+                    </div>
+                    <button id="refresh-jobs-btn" class="btn">Refresh Status</button>
+                </div>
+
+                <div class="panel" style="margin-bottom:16px;">
+                    <div class="panel-header">
+                        <h2 class="panel-title">Protected Cron / n8n Endpoints</h2>
+                        <span id="pipelines-db-info" class="muted mono" style="font-size:12px;">Backend: —</span>
+                    </div>
+                    <div class="table-wrap">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Job</th>
+                                    <th>Endpoint</th>
+                                    <th>Behavior</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><strong>Universe Scraper</strong></td>
+                                    <td class="mono secondary">POST /api/run-scraper</td>
+                                    <td>Async (202) — Fetches active stocks, ETFs &amp; bonds from Alpha Vantage</td>
+                                </tr>
+                                <tr>
+                                    <td><strong>Fundamental Enricher</strong></td>
+                                    <td class="mono secondary">POST /api/run-enrichment</td>
+                                    <td>Async (202) — Bulk S&amp;P 500 sync + bounded batch fundamental enrichment</td>
+                                </tr>
+                                <tr>
+                                    <td><strong>Sentiment Monitor</strong></td>
+                                    <td class="mono secondary">POST /api/run-sentiment-analysis</td>
+                                    <td>Async (202) — Scans held positions via Marketaux &amp; sets sell flags</td>
+                                </tr>
+                                <tr>
+                                    <td><strong>Performance Tracker</strong></td>
+                                    <td class="mono secondary">POST /api/run-performance-tracker</td>
+                                    <td>Async (202) — Evaluates 7/30/90d pick returns &amp; SPY benchmark alpha</td>
+                                </tr>
+                                <tr>
+                                    <td><strong>Auto-Invest Trigger</strong></td>
+                                    <td class="mono secondary">POST /api/trigger-investment/&lt;portfolio&gt;</td>
+                                    <td>Protected — Screens top candidate &amp; executes automated paper buy</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2 class="panel-title">Recent Job Runs</h2>
+                        <span id="active-jobs-badge" class="muted mono" style="font-size:12px;">Active: 0</span>
+                    </div>
+                    <div class="table-wrap">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>Job</th>
+                                    <th>Status</th>
+                                    <th>Started</th>
+                                    <th>Finished</th>
+                                    <th>Summary</th>
+                                </tr>
+                            </thead>
+                            <tbody id="jobs-history-body">
+                                <tr><td colspan="6" class="muted" style="text-align:center; padding:24px;">No job runs logged yet.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- VIEW 6: HISTORICAL STRATEGY BACKTESTER -->
+            <section id="view-backtester" class="view-section">
+                <div class="view-header">
+                    <div>
+                        <h1>Historical Strategy Backtester</h1>
+                        <p class="view-subtitle">Walk-forward, look-ahead-free simulation of multi-factor scoring vs. SPY with risk controls.</p>
+                    </div>
+                </div>
+
+                <form id="backtest-form" class="filter-bar">
+                    <select id="bt-category" class="select" aria-label="Universe Category">
+                        <option value="hot_stock">Hot Momentum Universe</option>
+                        <option value="monthly_dividend">Monthly Dividend Universe</option>
+                        <option value="high_yield_dividend">High-Yield Universe</option>
+                        <option value="penny_stock">$5 or Less Universe</option>
+                    </select>
+                    <select id="bt-mode" class="select" aria-label="Scoring Strategy">
+                        <option value="growth">Growth / Momentum</option>
+                        <option value="dividend">Dividend Quality</option>
+                    </select>
+                    <select id="bt-lookback" class="select" aria-label="Lookback Window">
+                        <option value="126">6 Months (126d)</option>
+                        <option value="252" selected>1 Year (252d)</option>
+                        <option value="380">18 Months (380d)</option>
+                    </select>
+                    <select id="bt-rebalance" class="select" aria-label="Rebalance Frequency">
+                        <option value="5">Rebalance: Weekly (5d)</option>
+                        <option value="10" selected>Rebalance: Bi-weekly (10d)</option>
+                        <option value="21">Rebalance: Monthly (21d)</option>
+                    </select>
+                    <input id="bt-topk" class="input mono" type="number" min="1" max="10" value="3" title="Top K holdings" style="width:74px;">
+                    <input id="bt-min-score" class="input mono" type="number" min="0" max="95" value="60" title="Min entry score" style="width:88px;" placeholder="Min Score">
+                    <input id="bt-capital" class="input mono" type="number" min="100" step="500" value="10000" title="Starting capital ($)" style="width:108px;">
+                    <input id="bt-sl" class="input mono" type="number" min="1" max="50" step="1" placeholder="SL %" title="Optional Stop Loss %" style="width:76px;">
+                    <input id="bt-tp" class="input mono" type="number" min="1" max="200" step="1" placeholder="TP %" title="Optional Take Profit %" style="width:76px;">
+                    <input id="bt-tickers" class="input mono" type="text" placeholder="Custom tickers (opt: NVDA,AAPL,MSFT)" style="width:220px;">
+                    <button type="submit" id="bt-run-btn" class="btn btn-primary">Run Backtest</button>
+                </form>
+
+                <div id="bt-kpi-strip" class="kpi-strip kpi-strip-6">
+                    <div class="kpi-card"><div class="kpi-label">Strategy Return</div><div class="kpi-value mono">—</div></div>
+                    <div class="kpi-card"><div class="kpi-label">Alpha vs SPY</div><div class="kpi-value mono">—</div></div>
+                    <div class="kpi-card"><div class="kpi-label">Sharpe Ratio</div><div class="kpi-value mono">—</div></div>
+                    <div class="kpi-card"><div class="kpi-label">Max Drawdown</div><div class="kpi-value mono">—</div></div>
+                    <div class="kpi-card"><div class="kpi-label">Win Rate</div><div class="kpi-value mono">—</div></div>
+                    <div class="kpi-card"><div class="kpi-label">Final Equity</div><div class="kpi-value mono">—</div></div>
+                </div>
+
+                <div class="panel" style="margin-bottom:16px;">
+                    <div class="panel-header">
+                        <h2 class="panel-title">Equity Curve vs. SPY Benchmark</h2>
+                        <div style="display:flex; gap:14px; font-size:12px;">
+                            <span class="mono bull">● Strategy</span>
+                            <span class="mono" style="color:#38bdf8;">● SPY Benchmark</span>
+                        </div>
+                    </div>
+                    <div id="bt-equity-chart" class="chart-stage" style="height:310px;">
+                        <div class="loading-state">Configure parameters above and click "Run Backtest" to simulate.</div>
+                    </div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2 class="panel-title">Simulated Trade Log</h2>
+                        <span id="bt-trade-count" class="muted mono" style="font-size:12px;">—</span>
+                    </div>
+                    <div class="table-wrap">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Entry</th>
+                                    <th>Exit</th>
+                                    <th>Ticker</th>
+                                    <th class="num">Score</th>
+                                    <th class="num">Entry $</th>
+                                    <th class="num">Exit $</th>
+                                    <th class="num">Return</th>
+                                    <th>Exit Reason</th>
+                                </tr>
+                            </thead>
+                            <tbody id="bt-trades-body">
+                                <tr><td colspan="8" class="muted" style="text-align:center; padding:24px;">No backtest run yet.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- VIEW 7: SIGNAL ALERTS -->
+            <section id="view-alerts" class="view-section">
+                <div class="view-header">
+                    <div>
+                        <h1>Signal Alerts &amp; Webhooks</h1>
+                        <p class="view-subtitle">Dispatch high-conviction daily picks, negative sentiment sell flags, and trade executions to Discord, Telegram, or custom webhooks.</p>
+                    </div>
+                    <button id="alerts-test-all-btn" class="btn btn-primary">Send Test Signal</button>
+                </div>
+
+                <div class="portfolio-layout">
+                    <div style="display:flex; flex-direction:column; gap:16px;">
+                        <div class="panel">
+                            <div class="panel-header">
+                                <h2 class="panel-title">Configured Channels</h2>
+                                <span class="muted" style="font-size:12px;">Env vars + saved channels</span>
+                            </div>
+                            <div class="table-wrap">
+                                <table class="data-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Name</th>
+                                            <th>Type</th>
+                                            <th>Target</th>
+                                            <th>Events</th>
+                                            <th class="num">Min Score</th>
+                                            <th>Status</th>
+                                            <th class="num">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="alerts-channels-body">
+                                        <tr><td colspan="7"><div class="loading-state"><span class="spinner-inline"></span></div></td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <div class="panel">
+                            <div class="panel-header">
+                                <h2 class="panel-title">Delivery Audit Log</h2>
+                            </div>
+                            <div class="table-wrap">
+                                <table class="data-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Timestamp</th>
+                                            <th>Channel</th>
+                                            <th>Event</th>
+                                            <th>Ticker</th>
+                                            <th>Status</th>
+                                            <th>Details</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="alerts-logs-body">
+                                        <tr><td colspan="6" class="muted" style="text-align:center; padding:20px;">No alerts dispatched yet.</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="panel order-ticket">
+                        <div class="panel-header" style="margin-bottom:12px;">
+                            <h2 class="panel-title">Add Alert Channel</h2>
+                        </div>
+                        <form id="alert-channel-form" autocomplete="off">
+                            <div class="form-group">
+                                <label for="al-name">Channel Name</label>
+                                <input id="al-name" class="input" type="text" placeholder="e.g. Trading Discord" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="al-type">Provider</label>
+                                <select id="al-type" class="select">
+                                    <option value="discord">Discord Webhook</option>
+                                    <option value="telegram">Telegram Bot</option>
+                                    <option value="webhook">Generic JSON Webhook (Slack/n8n)</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="al-target" id="al-target-label">Discord Webhook URL</label>
+                                <input id="al-target" class="input mono" type="password" placeholder="https://discord.com/api/webhooks/..." required>
+                            </div>
+                            <div id="al-chat-group" class="form-group" style="display:none;">
+                                <label for="al-chat-id">Telegram Chat ID</label>
+                                <input id="al-chat-id" class="input mono" type="text" placeholder="-1001234567890">
+                            </div>
+                            <div class="form-group">
+                                <label for="al-min-score">Min Daily Pick Score (0–100)</label>
+                                <input id="al-min-score" class="input mono" type="number" min="0" max="100" value="65">
+                            </div>
+                            <div class="form-group">
+                                <label>Trigger Events</label>
+                                <label class="checkbox-row" style="margin-bottom:6px;"><input type="checkbox" name="al-event" value="daily_pick" checked> Daily Picks</label>
+                                <label class="checkbox-row" style="margin-bottom:6px;"><input type="checkbox" name="al-event" value="sell_flag" checked> Negative Sentiment Sell Flags</label>
+                                <label class="checkbox-row" style="margin-bottom:0;"><input type="checkbox" name="al-event" value="trade" checked> Paper &amp; Broker Trades</label>
+                            </div>
+                            <button type="submit" class="btn btn-primary" style="width:100%; padding:10px;">Save Alert Channel</button>
+                        </form>
+                    </div>
+                </div>
+            </section>
+
+            <!-- VIEW 8: ALPACA PAPER BROKER -->
+            <section id="view-broker" class="view-section">
+                <div class="view-header">
+                    <div>
+                        <h1>Alpaca Markets Broker</h1>
+                        <p class="view-subtitle">Route desk orders directly to your Alpaca Paper (or Live) account with real-time positions and order status.</p>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:10px;">
+                        <span id="broker-mode-badge" class="tier-tag mono">PAPER</span>
+                        <button id="refresh-broker-btn" class="btn">Sync Account</button>
+                    </div>
+                </div>
+
+                <div id="broker-unconfigured-panel" class="panel" style="display:none; margin-bottom:16px;">
+                    <h2 class="panel-title" style="margin-bottom:8px;">Connect Alpaca Paper Trading</h2>
+                    <p class="secondary" style="margin:0 0 12px;">Add your Alpaca Paper API credentials to your server's <code class="mono">.env</code> file and restart the app. Paper trading (<code class="mono">paper-api.alpaca.markets</code>) is enforced by default for safety.</p>
+                    <pre class="code-snippet mono">ALPACA_API_KEY=your_paper_key_id
+ALPACA_SECRET_KEY=your_paper_secret_key
+ALPACA_PAPER=true</pre>
+                </div>
+
+                <div id="broker-connected-wrap">
+                    <div id="broker-kpi-strip" class="kpi-strip">
+                        <div class="kpi-card"><div class="kpi-label">Equity</div><div class="kpi-value mono">—</div></div>
+                        <div class="kpi-card"><div class="kpi-label">Buying Power</div><div class="kpi-value mono">—</div></div>
+                        <div class="kpi-card"><div class="kpi-label">Cash</div><div class="kpi-value mono">—</div></div>
+                        <div class="kpi-card"><div class="kpi-label">Day P&amp;L</div><div class="kpi-value mono">—</div></div>
+                        <div class="kpi-card"><div class="kpi-label">Account Status</div><div class="kpi-value mono">—</div></div>
+                    </div>
+
+                    <div class="portfolio-layout">
+                        <div style="display:flex; flex-direction:column; gap:16px;">
+                            <div class="panel">
+                                <div class="panel-header">
+                                    <h2 class="panel-title">Alpaca Open Positions</h2>
+                                </div>
+                                <div class="table-wrap">
+                                    <table class="data-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Symbol</th>
+                                                <th class="num">Qty</th>
+                                                <th class="num">Avg Entry</th>
+                                                <th class="num">Current</th>
+                                                <th class="num">Market Value</th>
+                                                <th class="num">Unrealized P&amp;L</th>
+                                                <th class="num">Action</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="broker-positions-body">
+                                            <tr><td colspan="7" class="muted" style="text-align:center; padding:20px;">Not connected.</td></tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+
+                            <div class="panel">
+                                <div class="panel-header">
+                                    <h2 class="panel-title">Recent Alpaca Orders</h2>
+                                </div>
+                                <div class="table-wrap">
+                                    <table class="data-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Submitted</th>
+                                                <th>Side</th>
+                                                <th>Symbol</th>
+                                                <th>Type</th>
+                                                <th class="num">Size</th>
+                                                <th>Status</th>
+                                                <th class="num">Action</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="broker-orders-body">
+                                            <tr><td colspan="7" class="muted" style="text-align:center; padding:20px;">No recent orders.</td></tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="panel order-ticket">
+                            <div class="panel-header" style="margin-bottom:12px;">
+                                <h2 class="panel-title">Alpaca Order Ticket</h2>
+                            </div>
+                            <form id="alpaca-order-form" autocomplete="off">
+                                <div class="form-row-2">
+                                    <div class="form-group">
+                                        <label for="alp-side">Side</label>
+                                        <select id="alp-side" class="select">
+                                            <option value="buy">BUY</option>
+                                            <option value="sell">SELL</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="alp-type">Order Type</label>
+                                        <select id="alp-type" class="select">
+                                            <option value="market">Market</option>
+                                            <option value="limit">Limit</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="form-group">
+                                    <label for="alp-symbol">Symbol</label>
+                                    <input id="alp-symbol" class="input mono" type="text" placeholder="e.g. AAPL" style="text-transform:uppercase;" required>
+                                </div>
+                                <div class="form-row-2">
+                                    <div class="form-group">
+                                        <label for="alp-notional">Dollars ($)</label>
+                                        <input id="alp-notional" class="input mono" type="number" step="0.01" min="1" placeholder="e.g. 50">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="alp-qty">Or Shares (Qty)</label>
+                                        <input id="alp-qty" class="input mono" type="number" step="0.0001" min="0" placeholder="Optional">
+                                    </div>
+                                </div>
+                                <div id="alp-limit-group" class="form-group" style="display:none;">
+                                    <label for="alp-limit">Limit Price ($)</label>
+                                    <input id="alp-limit" class="input mono" type="number" step="0.01" min="0">
+                                </div>
+                                <div class="form-row-2">
+                                    <div class="form-group">
+                                        <label for="alp-sl">Bracket Stop ($)</label>
+                                        <input id="alp-sl" class="input mono" type="number" step="0.01" min="0" placeholder="Optional">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="alp-tp">Bracket Target ($)</label>
+                                        <input id="alp-tp" class="input mono" type="number" step="0.01" min="0" placeholder="Optional">
+                                    </div>
+                                </div>
+                                <button type="submit" id="alp-submit-btn" class="btn btn-bull" style="width:100%; padding:10px;">Route Order to Alpaca</button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
     </div>
 
+    <!-- Stock Inspector Slide-Over Drawer -->
+    <div id="drawer-backdrop" class="drawer-backdrop"></div>
+    <aside id="inspector-drawer" class="inspector-drawer" aria-label="Stock Inspector">
+        <div class="drawer-header">
+            <div>
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <span id="drawer-ticker" class="mono" style="font-size:22px; font-weight:700;">—</span>
+                    <span id="drawer-grade" class="grade-pill grade-B">—</span>
+                    <span id="drawer-tier" class="tier-tag">—</span>
+                </div>
+                <div id="drawer-company" class="secondary" style="font-size:12.5px; margin-top:2px;">Loading security profile...</div>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px;">
+                <button id="drawer-buy-btn" class="btn btn-bull btn-sm">Paper Buy</button>
+                <button id="drawer-watch-btn" class="btn btn-sm">+ Watch</button>
+                <button id="drawer-close-btn" class="btn btn-sm" aria-label="Close inspector">✕</button>
+            </div>
+        </div>
+        <div id="drawer-body" class="drawer-body">
+            <div class="loading-state"><span class="spinner-inline"></span> Loading chart &amp; fundamentals...</div>
+        </div>
+    </aside>
+
+    <!-- Toast Notifications -->
+    <div id="toast-container" class="toast-container"></div>
+
     <script>
-        const API_BASE_URL = "{{ url_for('index', _external=False) }}";
-        const SPINNER_HTML = '<div class="spinner"></div>';
-
-        function openTab(evt, tabName) {
-            let i, tabcontent, tablinks;
-            tabcontent = document.getElementsByClassName("tab-content");
-            for (i = 0; i < tabcontent.length; i++) { tabcontent[i].style.display = "none"; }
-            tablinks = document.getElementsByClassName("tab-link");
-            for (i = 0; i < tablinks.length; i++) { tablinks[i].className = tablinks[i].className.replace(" active", ""); }
-            document.getElementById(tabName).style.display = "block";
-            evt.currentTarget.className += " active";
-        }
-
-        function createTickerLink(ticker) {
-            if (!ticker || ticker.includes('Error') || ticker.includes('No suitable stock')) {
-                return `<span>${ticker}</span>`;
-            }
-            return `<a href="https://finance.yahoo.com/quote/${ticker}" class="ticker-link" target="_blank">${ticker}</a>`;
-        }
-
-        function populatePicks(endpoint, dailyPickId, historicalPicksId) {
-            const dailyPickDiv = document.getElementById(dailyPickId);
-            const historicalPicksUl = document.getElementById(historicalPicksId).querySelector('ul');
-            dailyPickDiv.innerHTML = SPINNER_HTML;
-
-            fetch(endpoint)
-                .then(response => response.json())
-                .then(data => {
-                    if (data.error) throw new Error(data.error);
-
-                    let todaysPick = data.history && data.history.length > 0 ? data.history[0] : null;
-                    let sentimentStar = '';
-                    if (todaysPick && todaysPick.sentiment_score && todaysPick.sentiment_score > 0.3) {
-                        sentimentStar = '<span class="sentiment-star">★</span>';
-                    }
-                    dailyPickDiv.innerHTML = `<h2>${createTickerLink(data.ticker)}${sentimentStar}</h2>`;
-
-                    historicalPicksUl.innerHTML = '';
-                    if (data.history && data.history.length > 0) {
-                        data.history.forEach(pick => {
-                            const li = document.createElement('li');
-                            let histSentimentStar = '';
-                            if (pick.sentiment_score && pick.sentiment_score > 0.3) {
-                                histSentimentStar = '<span class="sentiment-star">★</span>';
-                            }
-                            li.innerHTML = `${pick.date}: ${createTickerLink(pick.ticker)}${histSentimentStar}`;
-                            historicalPicksUl.appendChild(li);
-                        });
-                    } else {
-                        historicalPicksUl.innerHTML = '<li>No historical picks yet.</li>';
-                    }
-                })
-                .catch(error => {
-                    console.error(`Error fetching pick data for ${endpoint}:`, error);
-                    dailyPickDiv.innerHTML = `<p>Could not load pick data.</p>`;
-                });
-        }
-
-        function populatePortfolio(portfolioName) {
-            const summaryDiv = document.getElementById(`portfolio-summary-${portfolioName}`);
-            const holdingsTableBody = document.getElementById(`portfolio-holdings-${portfolioName}`).querySelector('tbody');
-            const holdingsTableHead = document.getElementById(`portfolio-holdings-${portfolioName}`).querySelector('thead');
-            const portfolioUrl = `${API_BASE_URL.replace(/\/$/, '')}/api/portfolio/${portfolioName}`;
-
-            summaryDiv.innerHTML = SPINNER_HTML;
-            holdingsTableBody.innerHTML = '';
-
-            fetch(portfolioUrl)
-                .then(response => { if (!response.ok) { throw new Error(`Network response was not ok`); } return response.json(); })
-                .then(data => {
-                    if (data.error) throw new Error(data.error);
-                    summaryDiv.innerHTML = `<div class="portfolio-metric"><span class="label">Total Invested</span><span class="value">$${data.total_invested.toFixed(2)}</span></div><div class="portfolio-metric"><span class="label">Market Value</span><span class="value">$${data.current_market_value.toFixed(2)}</span></div><div class="portfolio-metric"><span class="label">Total Assets</span><span class="value">$${data.total_assets.toFixed(2)}</span></div>`;
-                    holdingsTableHead.innerHTML = `<tr><th>Ticker</th><th>Flag</th><th>Shares</th><th>Purchase Price</th><th>Purchase Date</th><th>Current Price</th><th>Current Value</th></tr>`;
-                    holdingsTableBody.innerHTML = '';
-                    if (data.holdings && data.holdings.length > 0) {
-                        data.holdings.forEach(h => {
-                            const row = holdingsTableBody.insertRow();
-                            const flag_html = h.sell_flag ? '<span class="sell-flag">●</span>' : '';
-                            let return_class = '';
-                            if (h.current_value > (h.shares * h.purchase_price)) { return_class = 'positive-return'; }
-                            else if (h.current_value < (h.shares * h.purchase_price)) { return_class = 'negative-return'; }
-                            row.innerHTML = `<td>${createTickerLink(h.ticker)}</td><td style="text-align: center;">${flag_html}</td><td>${h.shares.toFixed(6)}</td><td>$${h.purchase_price.toFixed(2)}</td><td>${h.purchase_date}</td><td>$${h.current_price.toFixed(2)}</td><td class="${return_class}">$${h.current_value.toFixed(2)}</td>`;
-                        });
-                    } else {
-                        holdingsTableBody.innerHTML = `<tr><td colspan="7">No holdings yet.</td></tr>`;
-                    }
-                })
-                .catch(error => {
-                    console.error(`Error fetching portfolio data for ${portfolioName}:`, error);
-                    summaryDiv.innerHTML = `<p>Could not load portfolio data.</p>`;
-                });
-        }
-
-        function startCountdown() {
-            const countdownSpan = document.getElementById('countdown');
-            if (!countdownSpan) return;
-            function update() {
-                const now = new Date();
-                const ny_time_str = now.toLocaleString('en-US', { timeZone: 'America/New_York' });
-                const ny_time = new Date(ny_time_str);
-                let nextPickTime = new Date(ny_time);
-                nextPickTime.setHours(8, 0, 0, 0);
-                if (ny_time > nextPickTime) {
-                    nextPickTime.setDate(nextPickTime.getDate() + 1);
-                }
-                const diff = nextPickTime.getTime() - ny_time.getTime();
-                if (diff < 0) {
-                    countdownSpan.textContent = "Waiting for next pick...";
-                    return;
-                }
-                const hours = Math.floor(diff / (1000 * 60 * 60));
-                const mins = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-                const secs = Math.floor((diff % (1000 * 60)) / 1000);
-                countdownSpan.textContent = `${hours}h ${mins}m ${secs}s`;
-            }
-            update();
-            setInterval(update, 1000);
-        }
-
-        document.addEventListener('DOMContentLoaded', function() {
-            startCountdown();
-            populatePicks("{{ url_for('api_hot_stock') }}", 'hot-daily-pick', 'hot-historical-picks');
-            populatePicks("{{ url_for('api_penny_stock') }}", 'penny-daily-pick', 'penny-historical-picks');
-            populatePicks("{{ url_for('api_monthly_dividend_stock') }}", 'monthly-daily-pick', 'monthly-historical-picks');
-            populatePicks("{{ url_for('api_high_yield_dividend_stock') }}", 'high-yield-daily-pick', 'high-yield-historical-picks');
-            populatePortfolio('main');
-            populatePortfolio('monthly_dividend');
-            populatePortfolio('daily_investment');
-            populatePortfolio('high_yield_investment');
-        });
+        window.APP_BASE_URL = "{{ url_for('index', _external=False) }}".replace(/\/$/, '');
     </script>
+    <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </body>
 </html>
