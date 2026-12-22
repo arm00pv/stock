@@ -15,6 +15,8 @@ from alerts import (
     get_all_configured_channels,
     notify_daily_pick,
     notify_trade,
+    send_custom_message,
+    send_daily_digest,
 )
 from backtester import run_backtest
 from broker import (
@@ -740,13 +742,137 @@ def api_alerts_test():
     results = dispatch_alert(
         event_type='test',
         title='Apex Desk Test Signal',
-        body='Signal routing is connected and ready for daily picks, sell flags, and trade executions.',
+        body='Signal routing is connected and ready for daily picks, digests, sell flags, and trade executions.',
         ticker='SPY',
         severity='info',
         fields=[('Status', 'Operational'), ('Environment', get_db_backend().upper())],
         channel_id=channel_id,
     )
     return jsonify({'status': 'success', 'results': results})
+
+
+def _build_and_send_daily_digest(channel_id=None, compute_missing=False):
+    benchmarks = get_market_benchmarks()
+    picks_by_category = []
+
+    for cat_key, details in CATEGORIES.items():
+        db_category = details['db_categories'][0]
+        pick = get_todays_pick_for_category(db_category)
+        if not pick and compute_missing:
+            best, _ = find_smart_candidate(cat_key, top_n=3)
+            if best and best.get('ticker'):
+                rationale = {
+                    'grade': best.get('grade'),
+                    'signals': best.get('signals', []),
+                    'breakdown': best.get('breakdown', {}),
+                }
+                save_daily_pick(
+                    db_category,
+                    best['ticker'],
+                    sentiment_score=best.get('sentiment'),
+                    composite_score=best.get('composite_score'),
+                    tier=best.get('tier'),
+                    rationale=rationale,
+                    entry_price=best.get('price'),
+                )
+                pick = get_todays_pick_for_category(db_category)
+
+        rationale = (pick.get('rationale') or {}) if pick else {}
+        picks_by_category.append({
+            'category': cat_key,
+            'display_name': details['display_name'],
+            'ticker': pick.get('ticker') if pick else None,
+            'composite_score': pick.get('composite_score') if pick else None,
+            'grade': rationale.get('grade') if pick else None,
+            'tier': pick.get('tier') if pick else None,
+            'entry_price': pick.get('entry_price') if pick else None,
+            'signals': rationale.get('signals', []) if pick else [],
+        })
+
+    portfolio_summaries = []
+    flagged_tickers = set()
+    all_open_tickers = set()
+    portfolio_positions = {}
+
+    for p_name in PORTFOLIOS:
+        pos_list = get_aggregated_positions(p_name)
+        portfolio_positions[p_name] = pos_list
+        for pos in pos_list:
+            all_open_tickers.add(pos['ticker'])
+            if pos.get('sell_flag'):
+                flagged_tickers.add(pos['ticker'])
+
+    quotes = get_batch_quotes(list(all_open_tickers), ttl=120) if all_open_tickers else {}
+    for p_name in PORTFOLIOS:
+        s = get_portfolio_summary_detailed(p_name)
+        mkt_val = 0.0
+        for pos in portfolio_positions[p_name]:
+            cur = quotes.get(pos['ticker'], {}).get('price') or pos['avg_price']
+            mkt_val += pos['shares'] * cur
+            if pos.get('stop_loss') and cur <= pos['stop_loss']:
+                flagged_tickers.add(f"{pos['ticker']} (SL)")
+            elif pos.get('take_profit') and cur >= pos['take_profit']:
+                flagged_tickers.add(f"{pos['ticker']} (TP)")
+        total_assets = s['cash_balance'] + mkt_val
+        total_pnl = total_assets - s['total_invested']
+        total_pnl_pct = (total_pnl / s['total_invested'] * 100.0) if s['total_invested'] > 0 else 0.0
+        portfolio_summaries.append({
+            'portfolio_name': p_name,
+            'total_invested': round(s['total_invested'], 2),
+            'total_assets': round(total_assets, 2),
+            'total_pnl': round(total_pnl, 2),
+            'total_pnl_pct': round(total_pnl_pct, 2),
+        })
+
+    results = send_daily_digest(
+        benchmarks=benchmarks,
+        picks_by_category=picks_by_category,
+        portfolio_summaries=portfolio_summaries,
+        flagged_tickers=sorted(flagged_tickers),
+        channel_id=channel_id,
+    )
+    sent_count = sum(1 for r in results if r.get('status') == 'sent')
+    return {
+        'results': results,
+        'sent_count': sent_count,
+        'summary': f"Daily digest dispatched ({sent_count}/{len(results)} channel(s) sent).",
+    }
+
+
+@app.route('/api/alerts/digest', methods=['POST'])
+def api_alerts_digest():
+    payload = request.get_json(silent=True) or {}
+    channel_id = payload.get('channel_id')
+    compute_missing = bool(payload.get('compute_missing', False))
+    try:
+        res = _build_and_send_daily_digest(channel_id=channel_id, compute_missing=compute_missing)
+        return jsonify({'status': 'success', **res})
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({'status': 'error', 'message': f'Failed to send daily digest: {e}'}), 500
+
+
+@app.route('/api/alerts/send', methods=['POST'])
+def api_alerts_send_custom():
+    payload = request.get_json(silent=True) or {}
+    try:
+        results = send_custom_message(
+            title=payload.get('title') or 'Apex Desk Update',
+            body=payload.get('message') or payload.get('body') or '',
+            severity=payload.get('severity', 'info'),
+            ticker=payload.get('ticker'),
+            channel_id=payload.get('channel_id'),
+        )
+        sent_count = sum(1 for r in results if r.get('status') == 'sent')
+        return jsonify({
+            'status': 'success',
+            'results': results,
+            'message': f"Sent custom message to {sent_count}/{len(results)} channel(s)." if results else "No enabled alert channels configured.",
+        })
+    except ValueError as ve:
+        return jsonify({'status': 'error', 'message': str(ve)}), 400
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': f'Failed to send message: {e}'}), 500
 
 
 # --- Alpaca Paper / Live Broker Integration ---
@@ -859,12 +985,17 @@ def trigger_investment(portfolio_name):
 
         shares_to_buy = investment_amount / price
         execute_investment(portfolio_name, candidate_ticker, shares_to_buy, price, investment_amount)
+        msg = f"Successfully invested ${investment_amount:.2f} in {candidate_ticker} @ ${price:.2f} ({shares_to_buy:.4f} sh) for '{portfolio_name}' portfolio."
+        try:
+            notify_trade(portfolio_name, 'BUY', candidate_ticker, msg)
+        except Exception as alert_err:
+            print(f"Auto-investment alert dispatch warning: {alert_err}")
         return jsonify({
             'status': 'success',
             'ticker': candidate_ticker,
             'price': price,
             'shares': shares_to_buy,
-            'message': f"Successfully invested ${investment_amount:.2f} in {candidate_ticker} for '{portfolio_name}' portfolio.",
+            'message': msg,
         })
     except Exception as e:
         traceback.print_exc()
@@ -900,6 +1031,18 @@ def run_enrichment_api():
 def run_performance_tracker_api():
     _require_api_key()
     res = launch_background_job('performance_tracker', run_performance_check)
+    code = 202 if res['started'] else 200
+    return jsonify({'status': 'success', **res}), code
+
+
+@app.route('/api/run-discord-digest', methods=['POST'])
+def run_discord_digest_api():
+    _require_api_key()
+    compute_missing = bool((request.get_json(silent=True) or {}).get('compute_missing', True))
+    res = launch_background_job(
+        'discord_digest',
+        lambda: _build_and_send_daily_digest(compute_missing=compute_missing)['summary'],
+    )
     code = 202 if res['started'] else 200
     return jsonify({'status': 'success', **res}), code
 

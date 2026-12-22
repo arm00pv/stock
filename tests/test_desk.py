@@ -315,3 +315,69 @@ def test_alpaca_broker_unconfigured_and_mocked_order(isolated_env, monkeypatch):
     cancel_r = client.delete('/api/broker/alpaca/order/ord-123')
     assert cancel_r.status_code == 200
 
+
+def test_discord_digest_custom_message_and_cron_auth(isolated_env, monkeypatch):
+    import alerts
+    import app as app_module
+    import database
+
+    monkeypatch.setattr(app_module, 'SCRAPER_API_KEY', 'test-secret-key')
+    monkeypatch.setenv('DISCORD_WEBHOOK_URL', 'https://discord.com/api/webhooks/999/test-discord-hook')
+    monkeypatch.setattr(app_module, 'get_market_benchmarks', lambda: [
+        {'symbol': 'SPY', 'price': 600.0, 'change_pct': 0.85},
+        {'symbol': 'QQQ', 'price': 520.0, 'change_pct': 1.12},
+    ])
+    monkeypatch.setattr(app_module, 'get_batch_quotes', lambda tickers, ttl=120: {
+        t: {'ticker': t, 'price': 150.0, 'change_pct': 1.5} for t in tickers
+    })
+
+    database.save_daily_pick(
+        'sp500',
+        'NVDA',
+        sentiment_score=0.5,
+        composite_score=84.5,
+        tier='High Conviction',
+        rationale={'grade': 'A', 'signals': ['Golden Cross', 'RSI 58 Sweet Spot']},
+        entry_price=145.0,
+    )
+
+    sent_payloads = []
+
+    class FakeResp:
+        def raise_for_status(self):
+            return None
+
+    def fake_post(url, json=None, timeout=10):
+        sent_payloads.append((url, json))
+        return FakeResp()
+
+    monkeypatch.setattr(alerts.requests, 'post', fake_post)
+    client = app_module.app.test_client()
+
+    # 1. On-demand Daily Digest to Discord
+    dig_r = client.post('/api/alerts/digest', json={'compute_missing': False})
+    assert dig_r.status_code == 200
+    dig_json = dig_r.get_json()
+    assert dig_json['sent_count'] == 1
+    assert sent_payloads[0][1]['username'] == 'Apex Desk'
+    embed = sent_payloads[0][1]['embeds'][0]
+    assert 'Daily Digest' in embed['title']
+    assert 'SPY' in embed['description']
+    assert any('NVDA' in f['value'] for f in embed['fields'])
+
+    # 2. Custom broadcast message to Discord
+    msg_r = client.post('/api/alerts/send', json={
+        'title': 'Breakout Watch',
+        'ticker': 'AAPL',
+        'message': 'Watching volume above SMA50.',
+        'severity': 'bull',
+    })
+    assert msg_r.status_code == 200
+    assert sent_payloads[1][1]['embeds'][0]['url'] == 'https://finance.yahoo.com/quote/AAPL'
+
+    # 3. Protected cron route enforces X-API-Key
+    assert client.post('/api/run-discord-digest').status_code == 401
+    cron_ok = client.post('/api/run-discord-digest', headers={'X-API-Key': 'test-secret-key'}, json={'compute_missing': False})
+    assert cron_ok.status_code in (200, 202)
+
+

@@ -1233,6 +1233,50 @@
         }
     }
 
+    async function triggerDailyDigest() {
+        const btn = document.getElementById('alerts-digest-btn');
+        btn.disabled = true;
+        try {
+            const res = await apiFetch('/api/alerts/digest', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ compute_missing: false }),
+            });
+            showToast(res.summary || 'Daily digest sent.');
+            loadAlerts();
+        } catch (err) {
+            showToast(err.message, 'error');
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    async function submitCustomAlertMessage(evt) {
+        evt.preventDefault();
+        const btn = document.getElementById('al-msg-send-btn');
+        btn.disabled = true;
+        const payload = {
+            title: document.getElementById('al-msg-title').value.trim(),
+            ticker: document.getElementById('al-msg-ticker').value.trim().toUpperCase(),
+            message: document.getElementById('al-msg-body').value.trim(),
+            severity: document.getElementById('al-msg-severity').value,
+        };
+        try {
+            const res = await apiFetch('/api/alerts/send', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            showToast(res.message || 'Custom message sent.');
+            document.getElementById('alert-custom-form').reset();
+            loadAlerts();
+        } catch (err) {
+            showToast(err.message, 'error');
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
     // --- View 8: Alpaca Paper Broker ---
     async function loadBroker() {
         const unconf = document.getElementById('broker-unconfigured-panel');
@@ -1411,6 +1455,8 @@
 
         // Alerts form & provider toggle
         document.getElementById('alert-channel-form').addEventListener('submit', submitAlertChannel);
+        document.getElementById('alert-custom-form').addEventListener('submit', submitCustomAlertMessage);
+        document.getElementById('alerts-digest-btn').addEventListener('click', triggerDailyDigest);
         document.getElementById('alerts-test-all-btn').addEventListener('click', () => triggerTestAlert());
         document.getElementById('al-type').addEventListener('change', e => {
             const t = e.target.value;
