@@ -7,5 +7,10 @@ config.py
 
 # Databases
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite3
+
+# Tests
+.pytest_cache/

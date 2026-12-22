@@ -39,7 +39,7 @@ def load_securities_from_alphavantage():
     new_stocks, new_etfs, new_bonds = [], [], []
 
     try:
-        response = requests.get(url)
+        response = requests.get(url, timeout=30)
         response.raise_for_status()
 
         # Use io.StringIO to treat the CSV string content as a file
@@ -85,7 +85,6 @@ def run_scraper_pipeline():
     Runs the full pipeline to enrich the database with new securities.
     """
     print("--- Starting Data Enrichment Pipeline ---")
-    # init_db() # Should be called from a dedicated setup script
 
     # Step 1: Load new securities from Alpha Vantage
     new_stocks, new_etfs, new_bonds = load_securities_from_alphavantage()
@@ -97,7 +96,9 @@ def run_scraper_pipeline():
     if new_bonds:
         update_tickers_from_source(new_bonds, 'bond', 'https://www.alphavantage.co')
 
-    print("\n--- Data Enrichment Pipeline Finished ---")
+    summary = f"Added {len(new_stocks)} stocks, {len(new_etfs)} ETFs, {len(new_bonds)} bond ETFs."
+    print(f"\n--- Data Enrichment Pipeline Finished: {summary} ---")
+    return summary
 
 if __name__ == '__main__':
     run_scraper_pipeline()

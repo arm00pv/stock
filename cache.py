@@ -1,38 +1,50 @@
+import threading
 import time
 
-# --- Simple In-Memory Cache with TTL ---
+# --- Thread-Safe In-Memory Cache with Per-Key TTL ---
 
-CACHE_TTL_SECONDS = 300  # 5 minutes
+CACHE_TTL_SECONDS = 300  # Default 5 minutes
 _cache = {}
+_lock = threading.Lock()
 
-def set(key, value):
-    """
-    Stores a value in the cache with the current timestamp.
-    """
-    _cache[key] = {
-        'value': value,
-        'timestamp': time.time()
-    }
+
+def set(key, value, ttl=None):
+    """Stores a value in the cache with an expiration timestamp."""
+    ttl_seconds = CACHE_TTL_SECONDS if ttl is None else ttl
+    expires_at = time.time() + ttl_seconds
+    with _lock:
+        _cache[key] = {
+            'value': value,
+            'timestamp': time.time(),
+            'expires_at': expires_at,
+        }
+
 
 def get(key):
     """
     Retrieves a value from the cache if it exists and has not expired.
     Returns None if the key is not found or the item has expired.
     """
-    item = _cache.get(key)
-    if item is None:
-        return None
+    now = time.time()
+    with _lock:
+        item = _cache.get(key)
+        if item is None:
+            return None
 
-    # Check if the item has expired
-    if time.time() - item['timestamp'] > CACHE_TTL_SECONDS:
-        # Item has expired, remove it from the cache
-        del _cache[key]
-        return None
+        if now > item['expires_at']:
+            del _cache[key]
+            return None
 
-    return item['value']
+        return item['value']
+
+
+def delete(key):
+    """Removes a single key from the cache if present."""
+    with _lock:
+        _cache.pop(key, None)
+
 
 def flush():
-    """
-    Clears the entire cache.
-    """
-    _cache.clear()
+    """Clears the entire cache."""
+    with _lock:
+        _cache.clear()
